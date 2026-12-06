@@ -341,6 +341,7 @@ class AppSettings: ObservableObject {
     // MARK: Mac Sync (other Macs on the local network; DeviceID lives under "syncDeviceID")
     @AppStorage("syncEnabled") var syncEnabled: Bool = false
     @AppStorage("syncDeviceName") var syncDeviceName: String = "" // empty = this Mac's computer name
+    @AppStorage("syncShowRemoteBreaks") var syncShowRemoteBreaks: Bool = true // breaks started on other Macs show here
 
     // MARK: Complex Settings (JSON-encoded in UserDefaults)
 
