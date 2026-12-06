@@ -78,9 +78,17 @@ struct SyncDialPlanner {
         }
     }
 
+    /// The channel to `peer` is up. That alone doesn't reset the backoff: a
+    /// Mac that accepts a connection and closes it at once (it refused it)
+    /// would otherwise be redialed every second. `proven` resets it.
     mutating func connected(_ peer: DeviceID) {
         guard entries[peer] != nil else { return }
         entries[peer]?.state = .connected
+    }
+
+    /// The channel to `peer` worked (see `SyncLinkCore.provenUptime`): its
+    /// failure starts the backoff over.
+    mutating func proven(_ peer: DeviceID) {
         entries[peer]?.failures = 0
     }
 
@@ -129,6 +137,13 @@ final class SyncLinkCore {
     /// Cap on advertised peers tracked, so a noisy network can't grow this
     /// without bound.
     static let maxAdvertisedPeers = 32
+    /// A channel that closes after being authenticated, or after staying up
+    /// at least this long, worked: the redial starts the backoff over. One
+    /// that closes sooner counts as a failed dial, so a Mac that keeps
+    /// accepting and then refusing a connection is retried on the backoff
+    /// schedule (a cleartext hello can arrive before the refusal, so a
+    /// frame received isn't proof).
+    static let provenUptime: TimeInterval = 10
 
     /// Called synchronously from inside the method that caused the event.
     var emit: ((SyncTransportEvent) -> Void)?
@@ -165,6 +180,8 @@ final class SyncLinkCore {
         var peer: DeviceID?
         /// Ready and identified: this is the channel envelopes go out on.
         var isActive = false
+        /// When it became active.
+        var activeSince: TimeInterval?
         /// The coordinator proved the peer on this channel (`markAuthenticated`).
         var isAuthenticated = false
         var decoder = SyncFrameDecoder()
@@ -278,7 +295,7 @@ final class SyncLinkCore {
     func outboundReady(_ channel: SyncChannel, now: TimeInterval) {
         guard let link = links[ObjectIdentifier(channel)], link.dialedByLocal, !link.isActive,
               let peer = link.peer else { return }
-        promote(link, as: peer)
+        promote(link, as: peer, now: now)
     }
 
     // MARK: Accepting
@@ -337,7 +354,7 @@ final class SyncLinkCore {
                     drop(link, now: now)
                     return
                 }
-                guard promote(link, as: envelope.sender) else { return }
+                guard promote(link, as: envelope.sender, now: now) else { return }
             }
             notePairing(envelope.payload, with: envelope.sender, sent: false, now: now)
             emit?(.received(envelope))
@@ -402,7 +419,7 @@ final class SyncLinkCore {
     /// against any channel already active. Returns false if `link` lost and
     /// was closed.
     @discardableResult
-    private func promote(_ link: Link, as peer: DeviceID) -> Bool {
+    private func promote(_ link: Link, as peer: DeviceID, now: TimeInterval) -> Bool {
         guard let localID else { return false }
         if let existingKey = activeByPeer[peer], let existing = links[existingKey], existing !== link {
             let keepNew = !existing.isAuthenticated
@@ -422,6 +439,7 @@ final class SyncLinkCore {
         }
         link.peer = peer
         link.isActive = true
+        link.activeSince = now
         activeByPeer[peer] = ObjectIdentifier(link.channel)
         planner?.connected(peer)
         emit?(.connected(peer))
@@ -448,6 +466,9 @@ final class SyncLinkCore {
         if link.isActive {
             activeByPeer[peer] = nil
             pairings[peer] = nil
+            if link.isAuthenticated || now - (link.activeSince ?? now) >= Self.provenUptime {
+                planner?.proven(peer)
+            }
             planner?.failed(peer, now: now)
             emit?(.disconnected(peer))
         } else if link.dialedByLocal {

@@ -246,8 +246,14 @@ final class SyncWireTests: XCTestCase {
 
         _ = planner.dueDials(now: 13)
         planner.connected(high)
+        planner.failed(high, now: 20)
+        XCTAssertEqual(planner.nextAttemptTime, 25, "a connection that hasn't proven itself is a failure")
+
+        _ = planner.dueDials(now: 25)
+        planner.connected(high)
+        planner.proven(high)
         planner.failed(high, now: 100)
-        XCTAssertEqual(planner.nextAttemptTime, 101, "a successful connection resets the backoff")
+        XCTAssertEqual(planner.nextAttemptTime, 101, "a connection that worked resets the backoff")
     }
 
     func testPlannerStopsRetryingWithdrawnPeers() {
@@ -337,6 +343,53 @@ final class SyncWireTests: XCTestCase {
         core.inboundAccepted(loop, now: 2)
         core.received(try frame(SyncEnvelope(sender: low, payload: .goodbye)), on: loop, now: 2)
         XCTAssertTrue(loop.isClosed)
+    }
+
+    /// One dial from `core` (the lower Mac) to `high` that comes up at
+    /// `start` and closes at `end`. Returns when `high` is dialed next.
+    private func dialCycle(_ core: SyncLinkCore, _ events: () -> [SyncTransportEvent],
+                           at start: TimeInterval, closeAt end: TimeInterval,
+                           authenticate: Bool = false) -> TimeInterval? {
+        XCTAssertEqual(core.dueDials(now: start), [high])
+        let channel = FakeChannel()
+        core.outboundStarted(channel, to: high, now: start)
+        core.outboundReady(channel, now: start)
+        if authenticate { core.markAuthenticated(high) }
+        core.channelClosed(channel, now: end)
+        XCTAssertEqual(events(), [.connected(high), .disconnected(high)])
+        return core.nextDialTime
+    }
+
+    func testCoreBacksOffAPeerThatAcceptsAndClosesAtOnce() throws {
+        // The higher Mac refuses each connection right after accepting it
+        // (not the local network, too many pending, a duplicate it keeps).
+        let (core, events) = makeCore(low)
+        core.peerAdvertised(SyncAdvertisement(deviceID: high, name: "High", appVersion: "1"), now: 0)
+        _ = events()
+        var now: TimeInterval = 0
+        var delays: [TimeInterval] = []
+        for _ in 0..<5 {
+            let next = try XCTUnwrap(dialCycle(core, events, at: now, closeAt: now))
+            XCTAssertEqual(core.dueDials(now: next - 0.1), [], "not redialed early")
+            delays.append(next - now)
+            now = next
+        }
+        XCTAssertEqual(delays, [1, 2, 5, 15, 15])
+    }
+
+    func testCoreStartsTheBackoffOverOnceAChannelWorked() {
+        let (core, events) = makeCore(low)
+        core.peerAdvertised(SyncAdvertisement(deviceID: high, name: "High", appVersion: "1"), now: 0)
+        _ = events()
+        XCTAssertEqual(dialCycle(core, events, at: 0, closeAt: 0), 1)
+        XCTAssertEqual(dialCycle(core, events, at: 1, closeAt: 1), 3)
+        XCTAssertEqual(dialCycle(core, events, at: 3, closeAt: 3), 8, "three quick refusals")
+        XCTAssertEqual(dialCycle(core, events, at: 8, closeAt: 8.5, authenticate: true), 9.5,
+                       "authenticated, then lost: it worked")
+        XCTAssertEqual(dialCycle(core, events, at: 9.5, closeAt: 9.5 + SyncLinkCore.provenUptime), 20.5,
+                       "up a while without authenticating (an unpaired Mac): it worked")
+        XCTAssertEqual(dialCycle(core, events, at: 20.5, closeAt: 20.5 + SyncLinkCore.provenUptime - 1), 31.5,
+                       "closed just short of that: a failure")
     }
 
     func testCoreKeepsAnAuthenticatedChannelOverASpoofedHello() throws {
