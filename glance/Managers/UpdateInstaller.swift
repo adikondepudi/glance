@@ -21,8 +21,8 @@ enum UpdateFailure: Error, Equatable {
     }
 }
 
-/// A verified copy of the new app in a private temporary directory, ready to
-/// be moved into place.
+/// A verified copy of the new app in a private directory in Glance's caches
+/// folder, ready to be moved into place.
 struct StagedUpdate: Equatable {
     let version: SemanticVersion
     let appURL: URL
@@ -49,8 +49,11 @@ struct StagedUpdate: Equatable {
 ///    listing the app's folder. If anything fails before the swap, nothing
 ///    has changed.
 /// 2. Glance records a `PendingUpdateLaunch`, starts `helperScript` and quits.
-///    The helper never touches an app bundle: it waits for Glance to exit,
-///    opens the new version, and waits for it to confirm.
+///    The helper never touches an app bundle: it waits for Glance to exit
+///    (stopping it after `quitTimeout`), opens the new version, and waits for
+///    it to confirm. If the new version can't even be opened, the helper
+///    skips the wait and goes straight to step 4, marking the attempt
+///    `unopenedMarker` so the failure isn't held against the version for good.
 /// 3. The new version confirms after running `launchConfirmationDelay`
 ///    seconds by renaming the handshake file `pending` to `confirmed`, then
 ///    deletes the previous version.
@@ -68,7 +71,8 @@ struct StagedUpdate: Equatable {
 ///    whose lock nobody holds (the restorer died) if it's still in place.
 /// Every step is a rename of the one handshake file, so exactly one side wins
 /// each race, whatever the clocks say. Quitting never installs: a downloaded
-/// update installs the next time Glance starts, through the same steps.
+/// update installs after Glance next starts, once the release feed still
+/// offers it, through the same steps.
 enum UpdateInstaller {
     static let workDirectoryPrefix = "glance-update."
     static let stagedSiblingPrefix = ".glance-update-"
@@ -86,6 +90,14 @@ enum UpdateInstaller {
     /// How long a new version that finds a rollback claim waits to be stopped
     /// before deciding the restore isn't happening.
     static let rollbackGrace: TimeInterval = 30
+    /// How long the helper waits for the copy that's quitting before it stops
+    /// it with SIGKILL and goes on.
+    static let quitTimeout = 20
+    /// Left in the handshake directory by the helper when `open` failed twice
+    /// and it had the previous version put back: the new version never ran.
+    /// Written by the helper and read by the restored copy — both the version
+    /// being replaced — so not part of the handshake contract.
+    static let unopenedMarker = "unopened"
 
     /// Part of the permanent contract described at `PendingUpdateLaunch`.
     enum HandshakeFile {
@@ -118,10 +130,30 @@ enum UpdateInstaller {
 
     // MARK: Work directory
 
-    /// A fresh directory only this user can read, under the per-user temporary
-    /// directory.
-    static func makeWorkDirectory() throws -> URL {
-        let template = (NSTemporaryDirectory() as NSString).appendingPathComponent(workDirectoryPrefix + "XXXXXXXX")
+    /// Where updates are staged: Glance's folder in ~/Library/Caches. Unlike
+    /// `$TMPDIR`, which macOS clears of files untouched for three days, it
+    /// keeps a downloaded update until it's installed.
+    static var stagingDirectory: URL {
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).appendingPathComponent("Library/Caches")
+        return caches.appendingPathComponent(UpdateSignature.bundleIdentifier, isDirectory: true)
+    }
+
+    /// The folders a work directory may be left in: the staging directory,
+    /// and `$TMPDIR`, where development builds before 1.3.0 staged.
+    static var leftoverDirectories: [URL] {
+        [stagingDirectory, URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)]
+    }
+
+    /// A fresh directory only this user can read, in `directory`.
+    static func makeWorkDirectory(in directory: URL = stagingDirectory) throws -> URL {
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+        } catch {
+            throw UpdateFailure.download
+        }
+        let template = (directory.path as NSString).appendingPathComponent(workDirectoryPrefix + "XXXXXXXX")
         var buffer = Array(template.utf8CString)
         guard mkdtemp(&buffer) != nil else { throw UpdateFailure.download }
         let path = String(cString: buffer)
@@ -135,16 +167,14 @@ enum UpdateInstaller {
         try? FileManager.default.removeItem(at: url)
     }
 
-    /// Removes what an interrupted update may have left in Glance's temporary
-    /// folder, except anything changed in the last `leftoverAge` (another copy
-    /// of Glance may be mid-install) and the paths in `keeping`.
-    static func removeTemporaryLeftovers(keeping: [String], now: Date = Date(),
-                                         temporaryDirectory: URL = URL(fileURLWithPath: NSTemporaryDirectory(),
-                                                                       isDirectory: true)) {
+    /// Removes the work directories an interrupted update may have left in
+    /// `directory`, except anything changed in the last `leftoverAge` (another
+    /// copy of Glance may be mid-install) and the paths in `keeping`.
+    static func removeTemporaryLeftovers(keeping: [String], now: Date = Date(), in directory: URL) {
         let kept = Set(keeping.map(canonicalPath))
-        for item in (try? FileManager.default.contentsOfDirectory(atPath: temporaryDirectory.path)) ?? []
+        for item in (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
         where item.hasPrefix(workDirectoryPrefix) {
-            removeIfOld(temporaryDirectory.appendingPathComponent(item), kept: kept, now: now)
+            removeIfOld(directory.appendingPathComponent(item), kept: kept, now: now)
         }
     }
 
@@ -181,16 +211,14 @@ enum UpdateInstaller {
 
     /// The staged update `record` names, if it's still there and where only
     /// Glance puts one: `Glance.app` in a work directory directly inside the
-    /// temporary folder. A record naming anything else is ignored.
-    static func stagedUpdate(from record: StagedUpdateRecord,
-                             temporaryDirectory: URL = URL(fileURLWithPath: NSTemporaryDirectory(),
-                                                           isDirectory: true)) -> StagedUpdate? {
+    /// staging directory. A record naming anything else is ignored.
+    static func stagedUpdate(from record: StagedUpdateRecord, in directory: URL = stagingDirectory) -> StagedUpdate? {
         let work = URL(fileURLWithPath: record.workDirectoryPath, isDirectory: true)
         let app = URL(fileURLWithPath: record.appPath, isDirectory: true)
         var isDirectory: ObjCBool = false
         guard let version = SemanticVersion(record.version),
               work.lastPathComponent.hasPrefix(workDirectoryPrefix),
-              canonicalPath(work.deletingLastPathComponent().path) == canonicalPath(temporaryDirectory.path),
+              canonicalPath(work.deletingLastPathComponent().path) == canonicalPath(directory.path),
               canonicalPath(app.path) == canonicalPath(work.appendingPathComponent(stagedAppName).path),
               FileManager.default.fileExists(atPath: app.path, isDirectory: &isDirectory), isDirectory.boolValue
         else { return nil }
@@ -271,6 +299,7 @@ enum UpdateInstaller {
         guard verifyApp(at: staged, teamID: teamID, expectedVersion: expectedVersion, currentVersion: currentVersion,
                         network: .checkRevocation)
         else { throw UpdateFailure.verification }
+        guard canRunOnThisMac(staged) else { throw UpdateFailure.install }
         return StagedUpdate(version: expectedVersion, appURL: staged, workDirectory: workDirectory)
     }
 
@@ -374,19 +403,40 @@ enum UpdateInstaller {
         return team
     }
 
+    /// Whether the build at `app` can run on this Mac: its
+    /// `LSMinimumSystemVersion` isn't newer than this macOS, and its executable
+    /// has this Mac's architecture. False if either can't be read.
+    static func canRunOnThisMac(_ app: URL) -> Bool {
+        guard let data = try? Data(contentsOf: app.appendingPathComponent("Contents/Info.plist")),
+              let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let architectures = Bundle(url: app)?.executableArchitectures?.map(\.intValue)
+        else { return false }
+        let minimum = info["LSMinimumSystemVersion"]
+        guard minimum == nil || minimum is String else { return false }
+        let canRun = UpdateCompatibility.canRun(minimumSystemVersion: minimum as? String, architectures: architectures,
+                                                on: ProcessInfo.processInfo.operatingSystemVersion,
+                                                machineArchitecture: UpdateCompatibility.machineArchitecture)
+        if !canRun {
+            logger.error("This Mac can't run the update (needs macOS \(minimum as? String ?? "?", privacy: .public), architectures \(architectures, privacy: .public))")
+        }
+        return canRun
+    }
+
     static func installEligibility(of bundleURL: URL) -> InstallEligibility {
         let fileManager = FileManager.default
         let path = bundleURL.path
         var isDirectory: ObjCBool = false
         let exists = fileManager.fileExists(atPath: path, isDirectory: &isDirectory)
-        let readOnly = (try? bundleURL.resourceValues(forKeys: [.volumeIsReadOnlyKey]))?.volumeIsReadOnly ?? true
+        let volume = try? bundleURL.resourceValues(forKeys: [.volumeIsReadOnlyKey, .volumeSupportsSwapRenamingKey])
+        let readOnly = volume?.volumeIsReadOnly ?? true
         return InstallEligibility.evaluate(InstallLocationFacts(
             bundlePath: path,
             isDirectory: exists && isDirectory.boolValue,
             isOnReadOnlyVolume: readOnly,
             bundleWritable: fileManager.isWritableFile(atPath: path),
             contentsWritable: fileManager.isWritableFile(atPath: bundleURL.appendingPathComponent("Contents").path),
-            parentWritable: fileManager.isWritableFile(atPath: bundleURL.deletingLastPathComponent().path)
+            parentWritable: fileManager.isWritableFile(atPath: bundleURL.deletingLastPathComponent().path),
+            supportsSwapRenaming: volume?.volumeSupportsSwapRenaming ?? true
         ))
     }
 
@@ -397,15 +447,22 @@ enum UpdateInstaller {
     /// the staged update must not go over it.
     struct AppReplacedError: Error {}
 
+    /// Refuses a swap: the staged copy is gone or damaged (say, cleared from
+    /// the caches folder). Nothing is wrong with the update: download it again.
+    struct StagedCopyUnusableError: Error {}
+
     /// Puts the staged update in place of the app at `target` in one atomic
     /// rename, keeping the previous app next to it as a hidden
     /// `.glance-old-*.app`. `recordSiblings` gets the hidden paths before
-    /// they're created. `verify` checks the copy beside the app right before
-    /// the swap, and the app at `target` must still be `currentVersion` of
-    /// Glance. Throws — with nothing changed — if any step before the swap
-    /// fails. Blocks while ditto runs.
+    /// they're created. `verify` checks the staged copy first (failing that,
+    /// it's downloaded again: `StagedCopyUnusableError`) and the copy beside
+    /// the app right before the swap; `canRun` checks this Mac can run it; and
+    /// the app at `target` must still be `currentVersion` of Glance. Throws —
+    /// with nothing changed — if any step before the swap fails. Blocks while
+    /// ditto runs.
     static func swapIn(_ staged: StagedUpdate, replacing target: URL, currentVersion: SemanticVersion,
-                       verify: (URL) -> Bool, recordSiblings: ([URL]) -> Void,
+                       verify: (URL) -> Bool, canRun: (URL) -> Bool = UpdateInstaller.canRunOnThisMac,
+                       recordSiblings: ([URL]) -> Void,
                        token: String = UUID().uuidString) throws -> PendingUpdateLaunch {
         let fileManager = FileManager.default
         let eligibility = installEligibility(of: target)
@@ -413,6 +470,11 @@ enum UpdateInstaller {
             logger.error("Can't replace the app here: \(String(describing: eligibility), privacy: .public)")
             throw UpdateFailure.install
         }
+        guard verify(staged.appURL) else {
+            logger.notice("The staged update is missing or damaged; it will be downloaded again")
+            throw StagedCopyUnusableError()
+        }
+        guard canRun(staged.appURL) else { throw UpdateFailure.install }
         let parent = target.deletingLastPathComponent()
         let incoming = parent.appendingPathComponent(stagedSiblingPrefix + token + ".app", isDirectory: true)
         let previous = parent.appendingPathComponent(backupSiblingPrefix + token + ".app", isDirectory: true)
@@ -512,6 +574,14 @@ enum UpdateInstaller {
         case waiting
         /// The previous version is back in place: quit.
         case restored
+    }
+
+    /// Whether the helper opened the new version before having the previous
+    /// one put back: false only if it left `unopenedMarker`.
+    static func newVersionWasOpened(_ pending: PendingUpdateLaunch) -> Bool {
+        let handshake = URL(fileURLWithPath: pending.handshakePath, isDirectory: true)
+        guard handshake.lastPathComponent.hasPrefix(workDirectoryPrefix) else { return true }
+        return !FileManager.default.fileExists(atPath: handshake.appendingPathComponent(unopenedMarker).path)
     }
 
     /// Called by the new version once it has run for a little while, and
@@ -636,7 +706,8 @@ enum UpdateInstaller {
     /// `target` doesn't confirm in time.
     static func spawnHelper(target: URL, restorer: URL?, handshake: URL, watch: Bool) -> Bool {
         let arguments = helperArguments(pid: getpid(), opener: "/usr/bin/open", target: target, restorer: restorer,
-                                        handshake: handshake, watch: watch, window: launchConfirmationWindow)
+                                        handshake: handshake, watch: watch, window: launchConfirmationWindow,
+                                        quitTimeout: quitTimeout)
         guard spawnDetached("/bin/sh", ["-c", helperScript, "glance-update"] + arguments) else {
             logger.error("Starting the update helper failed")
             return false
@@ -652,10 +723,12 @@ enum UpdateInstaller {
             .appendingPathComponent(executableName)
     }
 
+    /// The helper's arguments. Same-version only (the version being replaced
+    /// starts the helper and is the restorer), so free to change.
     static func helperArguments(pid: pid_t, opener: String, target: URL, restorer: URL?, handshake: URL,
-                                watch: Bool, window: Int) -> [String] {
+                                watch: Bool, window: Int, quitTimeout: Int) -> [String] {
         [String(pid), opener, target.path, restorer?.path ?? "", handshake.path, watch ? "1" : "0", String(window),
-         restoreArgument]
+         restoreArgument, String(quitTimeout)]
     }
 
     /// Run by `/bin/sh -c` with the paths as positional parameters — they're
@@ -663,34 +736,57 @@ enum UpdateInstaller {
     /// $1 pid to wait for, $2 the `open` tool, $3 app to open, $4 the previous
     /// version's executable in its hidden copy, $5 handshake directory, $6 "1"
     /// to watch for the launch confirmation, $7 seconds to wait for it, $8 the
-    /// argument that asks the previous version to put itself back.
+    /// argument that asks the previous version to put itself back, $9 seconds
+    /// to wait for the pid before stopping it.
     ///
     /// It never moves or deletes an app bundle (Glance does all of that, as
-    /// itself): it waits up to two minutes for the pid to exit, opens a new
-    /// instance of the app (`-n`: LaunchServices may still list the one that
-    /// just quit; one retry if `open` fails), and with $6 waits for
-    /// $5/confirmed. If that doesn't appear in time, it renames $5/pending to
-    /// $5/rollback — which fails if the new version confirmed at the same
-    /// moment — and only then runs the previous version's executable directly
-    /// (no LaunchServices, which needn't open a hidden app) to restore itself.
-    /// Exits 0 unless it restored (2) or gave up waiting for the pid (1).
+    /// itself): it waits for the pid to exit (after $9 seconds it sends it
+    /// SIGKILL, and goes on regardless five seconds later), opens a new
+    /// instance of the app in the background (`-n`: LaunchServices may still
+    /// list the one that just quit; `-g`: no focus stolen; one retry if `open`
+    /// fails), and with $6 waits for $5/confirmed. If that doesn't appear in
+    /// time, it renames $5/pending to $5/rollback — which fails if the new
+    /// version confirmed at the same moment — and only then runs the previous
+    /// version's executable directly (no LaunchServices, which needn't open a
+    /// hidden app) to restore itself. If `open` failed twice it does that at
+    /// once, leaving `unopenedMarker`. Each step is logged with
+    /// /usr/bin/logger (tag glance-update). Exits 0 unless it restored (2),
+    /// restored a version it couldn't open (3), or couldn't open the app
+    /// without watching (1).
     static let helperScript = """
-        pid=$1 opener=$2 target=$3 restorer=$4 handshake=$5 watch=$6 window=$7 restore=$8
+        pid=$1 opener=$2 target=$3 restorer=$4 handshake=$5 watch=$6 window=$7 restore=$8 quit=$9
+        say() { /usr/bin/logger -t glance-update "$1"; }
         n=0
         while kill -0 "$pid" 2>/dev/null; do
+            if [ "$n" -eq $((quit * 10)) ]; then
+                say "Glance didn't quit in $quit seconds; stopping it"
+                kill -9 "$pid" 2>/dev/null
+            fi
+            if [ "$n" -gt $((quit * 10 + 50)) ]; then say "Glance still running; going on"; break; fi
             n=$((n + 1))
-            if [ "$n" -gt 1200 ]; then exit 1; fi
             /bin/sleep 0.1
         done
-        "$opener" -n "$target" || { /bin/sleep 1; "$opener" -n "$target"; }
-        if [ "$watch" != 1 ]; then exit 0; fi
+        if ! "$opener" -n -g "$target"; then
+            /bin/sleep 1
+            if ! "$opener" -n -g "$target"; then
+                say "Opening Glance failed twice"
+                if [ "$watch" != 1 ]; then exit 1; fi
+                /bin/mv -- "$handshake/pending" "$handshake/rollback" 2>/dev/null || exit 0
+                : > "$handshake/\(unopenedMarker)"
+                say "Putting the previous version back"
+                "$restorer" "$restore"
+                exit 3
+            fi
+        fi
+        if [ "$watch" != 1 ]; then say "Opened Glance"; exit 0; fi
         n=0
         while [ ! -e "$handshake/confirmed" ] && [ "$n" -lt $((window * 10)) ]; do
             n=$((n + 1))
             /bin/sleep 0.1
         done
-        if [ -e "$handshake/confirmed" ]; then /bin/rm -rf -- "$handshake"; exit 0; fi
+        if [ -e "$handshake/confirmed" ]; then say "The new version confirmed it started"; /bin/rm -rf -- "$handshake"; exit 0; fi
         /bin/mv -- "$handshake/pending" "$handshake/rollback" 2>/dev/null || exit 0
+        say "The new version didn't confirm it started; putting the previous version back"
         "$restorer" "$restore"
         exit 2
         """
