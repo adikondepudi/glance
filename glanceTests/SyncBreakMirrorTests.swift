@@ -10,6 +10,7 @@ final class FakeBreaks: BreakControlling {
     var state: BreakState = .working
     var running: RunningBreak?
     var runningBreak: RunningBreak? { running }
+    var longBreakSeconds = 900
     var keepsBreakUntilEnded = false
 
     private(set) var applied: [RemoteBreakEvent] = []
@@ -287,6 +288,19 @@ final class SyncBreakMirrorTests: XCTestCase {
         network.pump()
         XCTAssertEqual(breaks[idA]!.applied.last, .shorten(id: id, remaining: 15))
         XCTAssertEqual(breaks[idA]!.running?.remaining, 15)
+    }
+
+    func testRemoteSnoozeCantOutlastTheLongBreak() {
+        connectedPair()
+        let id = breaks[idA]!.startLocalBreak(duration: 300, isLong: true)
+        network.pump()
+
+        resend(.breakExtended(SyncBreakRetime(breakID: id, remaining: SyncBreakMirror.maxBreakSeconds)), from: idA, to: idB)
+        XCTAssertEqual(breaks[idB]!.running?.remaining, breaks[idB]!.longBreakSeconds)
+        resend(.breakExtended(SyncBreakRetime(breakID: id, remaining: Int.max)), from: idA, to: idB)
+        XCTAssertEqual(breaks[idB]!.running?.remaining, breaks[idB]!.longBreakSeconds)
+        resend(.breakExtended(SyncBreakRetime(breakID: id, remaining: Int.min)), from: idA, to: idB)
+        XCTAssertEqual(breaks[idB]!.running?.remaining, 0)
     }
 
     // MARK: - Idempotency
