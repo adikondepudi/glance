@@ -89,11 +89,11 @@ struct SyncPairingView: View {
     private func title(_ state: SyncPairingState) -> String {
         let name = state.peerName
         switch state.phase {
-        case .incomingRequest: return "“\(name)” wants to sync with this Mac"
-        case .waitingForPeer: return "Pairing with “\(name)”"
-        case .comparing, .waitingForPeerConfirmation: return "Do the codes match?"
-        case .paired: return "Paired with “\(name)”"
-        case .failed: return "Couldn't pair with “\(name)”"
+        case .incomingRequest: return String(localized: "“\(name)” wants to sync with this Mac", comment: "Pairing sheet title; argument is the other Mac's name")
+        case .waitingForPeer: return String(localized: "Pairing with “\(name)”", comment: "Pairing sheet title; argument is the other Mac's name")
+        case .comparing, .waitingForPeerConfirmation: return String(localized: "Do the codes match?", comment: "Pairing sheet title while comparing the 6-digit security code shown on both Macs")
+        case .paired: return String(localized: "Paired with “\(name)”", comment: "Pairing sheet title; argument is the other Mac's name")
+        case .failed: return String(localized: "Couldn't pair with “\(name)”", comment: "Pairing sheet title; argument is the other Mac's name")
         }
     }
 
@@ -101,30 +101,30 @@ struct SyncPairingView: View {
         let name = state.peerName
         switch state.phase {
         case .incomingRequest:
-            return "Only pair if you started this on \(name). Next, you'll compare a code on both Macs."
+            return String(localized: "Only pair if you started this on \(name). Next, you'll compare a code on both Macs.", comment: "Pairing sheet message; argument is the other Mac's name")
         case .waitingForPeer:
             return state.role == .initiator
-                ? "Choose Pair on \(name) to continue."
-                : "Waiting for \(name)…"
+                ? String(localized: "Choose Pair on \(name) to continue.", comment: "Pairing sheet message; argument is the other Mac's name")
+                : String(localized: "Waiting for \(name)…", comment: "Pairing sheet message; argument is the other Mac's name")
         case .comparing:
-            return "Check that \(name) shows the same code. If it doesn't, cancel: something else may be on the network."
+            return String(localized: "Check that \(name) shows the same code. If it doesn't, cancel: something else may be on the network.", comment: "Security check while pairing: the user compares the 6-digit code shown here with the one on the other Mac (argument is its name). Keep the warning explicit.")
         case .waitingForPeerConfirmation:
-            return "Now choose Codes Match on \(name)."
+            return String(localized: "Now choose Codes Match on \(name).", comment: "Pairing sheet message; argument is the other Mac's name")
         case .paired:
-            return "These Macs now see each other's countdowns, over an encrypted connection."
+            return String(localized: "These Macs now see each other's countdowns, over an encrypted connection.", comment: "Pairing succeeded")
         case .failed(let failure):
-            return failureMessage(failure, name: name) + " Nothing was saved."
+            return String(localized: "\(failureMessage(failure, name: name)) Nothing was saved.", comment: "Pairing failed; argument is the reason, a full sentence")
         }
     }
 
     private func failureMessage(_ failure: SyncPairingFailure, name: String) -> String {
         switch failure {
-        case .declined: return "\(name) didn't accept, or is busy. Try again in a minute."
-        case .cancelled: return "Pairing was cancelled on \(name)."
-        case .timedOut: return "Pairing took too long."
-        case .connectionLost: return "Lost the connection to \(name)."
-        case .verificationFailed: return "The two Macs couldn't verify each other."
-        case .couldNotSave: return "The pairing couldn't be saved to the keychain."
+        case .declined: return String(localized: "\(name) didn't accept, or is busy. Try again in a minute.", comment: "Why pairing failed; argument is the other Mac's name")
+        case .cancelled: return String(localized: "Pairing was cancelled on \(name).", comment: "Why pairing failed; argument is the other Mac's name")
+        case .timedOut: return String(localized: "Pairing took too long.", comment: "Why pairing failed")
+        case .connectionLost: return String(localized: "Lost the connection to \(name).", comment: "Why pairing failed; argument is the other Mac's name")
+        case .verificationFailed: return String(localized: "The two Macs couldn't verify each other.", comment: "Why pairing failed")
+        case .couldNotSave: return String(localized: "The pairing couldn't be saved to the keychain.", comment: "Why pairing failed")
         }
     }
 

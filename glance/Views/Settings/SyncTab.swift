@@ -113,20 +113,20 @@ struct SyncTab: View {
 
     private func pairedStatusText(_ peer: SyncPeer) -> String {
         switch peer.status {
-        case .online: return peer.countdown?.displayText ?? "Connected"
-        case .connecting: return "Connecting…"
-        case .unreachable: return "Unreachable"
-        case .needsUpdate: return "Needs a glance update"
-        case .needsPairing: return "Not paired on that Mac"
-        case .offline: return "Not nearby"
+        case .online: return peer.countdown?.displayText ?? String(localized: "Connected", comment: "Status of another Mac in the Sync settings")
+        case .connecting: return String(localized: "Connecting…", comment: "Status of another Mac in the Sync settings")
+        case .unreachable: return String(localized: "Unreachable", comment: "Status of another Mac in the Sync settings")
+        case .needsUpdate: return String(localized: "Needs a glance update", comment: "Status of another Mac in the Sync settings")
+        case .needsPairing: return String(localized: "Not paired on that Mac", comment: "Status of another Mac in the Sync settings")
+        case .offline: return String(localized: "Not nearby", comment: "Status of another Mac in the Sync settings")
         }
     }
 
     private func nearbyStatusText(_ status: SyncPeer.Status) -> String {
         switch status {
-        case .connecting: return "Connecting…"
-        case .unreachable: return "Unreachable"
-        case .needsUpdate: return "Needs a glance update"
+        case .connecting: return String(localized: "Connecting…", comment: "Status of another Mac in the Sync settings")
+        case .unreachable: return String(localized: "Unreachable", comment: "Status of another Mac in the Sync settings")
+        case .needsUpdate: return String(localized: "Needs a glance update", comment: "Status of another Mac in the Sync settings")
         case .online, .needsPairing, .offline: return ""
         }
     }
