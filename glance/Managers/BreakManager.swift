@@ -1540,7 +1540,9 @@ class BreakManager: ObservableObject {
     }
 }
 
-extension BreakManager: BreakControlling {}
+extension BreakManager: BreakControlling {
+    var longBreakSeconds: Int { longBreakSecondsForCurrentMode }
+}
 
 // MARK: - Notification Names
 

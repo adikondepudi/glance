@@ -52,15 +52,29 @@ final class SyncCoordinator: ObservableObject {
     static let heartbeatIntervalTicks = 2
     /// Three missed heartbeats.
     static let peerTimeoutTicks = 6
+    /// Cap on Macs that aren't paired with this one. Paired Macs always
+    /// get a place, however many others are on the network.
     static let maxPeers = 16
+    /// A connection without an encrypted session (an unpaired or mis-paired
+    /// Mac) hears a hello at least this often, and is dropped after
+    /// `unpairedTimeoutTicks` of silence, so dead or idle ones don't linger.
+    static let unpairedKeepaliveTicks = 10
+    static let unpairedTimeoutTicks = 30
     static let capabilities = ["presence", "pairing"]
     /// A pairing must finish within this long, or both sides drop it.
     static let pairingTimeoutTicks = 60
-    /// After this Mac turns a request down (or one fails verification or
-    /// times out), new requests are declined without a prompt for this long.
+    /// After a request this Mac's user didn't accept (ignored, or withdrawn,
+    /// lost or timed out before anyone answered), or one that failed
+    /// verification, new requests are declined without a prompt for this
+    /// long. Doubles with each such request in a row, up to the maximum.
     static let pairingCooldownTicks = 30
+    static let maxPairingCooldownTicks = 300
     /// However requests end, prompts are at least this far apart.
     static let pairingPromptIntervalTicks = 5
+    /// Pair and Codes Match only respond this long after they appear, so a
+    /// Return or click meant for something else can't answer a prompt that
+    /// just popped up.
+    static let pairingArmTicks = 2
 
     @Published private(set) var isRunning = false
     /// Every known Mac, paired or nearby, sorted by name.
@@ -95,6 +109,8 @@ final class SyncCoordinator: ObservableObject {
     private var pairingKeys: [DeviceID: SymmetricKey] = [:]
     private var activePairing: ActivePairing?
     private var pairingCooldownUntilTick = 0
+    /// Requests in a row that ended without this Mac's user accepting.
+    private var unansweredPairingRequests = 0
     /// Break mirroring; nil until `mirrorBreaks(_:showsRemoteBreaks:now:)`.
     private var breakMirror: SyncBreakMirror?
     private var lastPairingPromptTick: Int?
@@ -112,6 +128,7 @@ final class SyncCoordinator: ObservableObject {
         var isIncompatible = false
         var wasOnline = false
         var lastHeardTick = 0
+        var lastSentTick = 0
         var countdown: SyncCountdown?
         var countdownTick = 0
 
@@ -148,6 +165,8 @@ final class SyncCoordinator: ObservableObject {
         /// Initiator: from the start. Responder: once the user accepts.
         var session: SyncPairingSession?
         let deadlineTick: Int
+        /// When the prompt on screen starts taking answers.
+        var armedAtTick: Int
         var localConfirmed = false
         var peerConfirmed = false
     }
@@ -200,12 +219,14 @@ final class SyncCoordinator: ObservableObject {
         activePairing = nil
         pairing = nil
         pairingCooldownUntilTick = 0
+        unansweredPairingRequests = 0
         lastPairingPromptTick = nil
         loadPairings()
         isRunning = true
         transport.onEvent = { [weak self] event in self?.handle(event) }
         breakMirror?.start(localID: id)
         transport.start(advertising: advertisement(for: id))
+        publishPairedIDs()
         if tickAutomatically {
             let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
                 Task { @MainActor in self?.syncTick() }
@@ -304,10 +325,22 @@ final class SyncCoordinator: ObservableObject {
         tickCount += 1
 
         for id in records.keys.sorted() {
-            // Only paired Macs with a session send heartbeats, so only they
-            // can go quiet.
-            guard var record = records[id], record.isConnected, !record.isIncompatible, record.secure != nil,
-                  tickCount - record.lastHeardTick >= Self.peerTimeoutTicks else { continue }
+            guard var record = records[id], record.isConnected else { continue }
+            // Paired Macs with a session send heartbeats every 2 s; others
+            // (unpaired, mis-paired or incompatible) only keepalive hellos,
+            // and a pairing in progress has its own deadline.
+            let silence = tickCount - record.lastHeardTick
+            if record.secure == nil {
+                guard activePairing?.peer != id else { continue }
+                if silence < Self.unpairedTimeoutTicks {
+                    if tickCount - record.lastSentTick >= Self.unpairedKeepaliveTicks {
+                        sendClear(.hello(makeHello(for: id)), to: id)
+                    }
+                    continue
+                }
+            } else if silence < Self.peerTimeoutTicks {
+                continue
+            }
             // Gone quiet: the connection is probably dead (sleep, network
             // change). Drop it; the transport redials while Bonjour still
             // lists the peer.
@@ -320,6 +353,8 @@ final class SyncCoordinator: ObservableObject {
 
         if let active = activePairing, tickCount >= active.deadlineTick {
             failPairing(.timedOut, notifyPeer: true)
+        } else if let active = activePairing, tickCount >= active.armedAtTick, pairing?.canRespond == false {
+            pairing?.canRespond = true
         }
 
         if tickCount % Self.heartbeatIntervalTicks == 0 {
@@ -359,6 +394,7 @@ final class SyncCoordinator: ObservableObject {
             records[id]?.resetConnection()
             records[id]?.localNonce = SyncCrypto.randomBytes(SyncCrypto.nonceLength)
             records[id]?.lastHeardTick = tickCount
+            records[id]?.lastSentTick = tickCount
             sendClear(.hello(makeHello(for: id)), to: id)
 
         case .disconnected(let id):
@@ -397,6 +433,7 @@ final class SyncCoordinator: ObservableObject {
             let firstAuthenticated = !record.isAuthenticated
             record.isAuthenticated = true
             records[id] = record
+            if firstAuthenticated { transport.markAuthenticated(id) }
             receiveTrusted(message, from: id, firstAuthenticated: firstAuthenticated)
             return
         }
@@ -434,6 +471,9 @@ final class SyncCoordinator: ObservableObject {
             if isFirst && !record.isIncompatible { establishSession(with: id) }
 
         case .goodbye:
+            // Anyone can claim a paired Mac's ID in the clear; a paired Mac
+            // says goodbye sealed, or its connection just closes.
+            guard paired[id] == nil else { break }
             records[id] = nil
             pairingPeerGone(id)
 
@@ -521,6 +561,9 @@ final class SyncCoordinator: ObservableObject {
     /// Whether the Pair button for `id` should be enabled.
     func canPair(with id: DeviceID) -> Bool {
         guard isRunning, activePairing == nil, let record = records[id] else { return false }
+        // A paired Mac can only be paired again when the pairing is broken
+        // (no matching key on one side), never while its channel works.
+        if paired[id] != nil && record.secure != nil { return false }
         return record.isConnected && record.helloReceived && record.canPair
             && !record.isIncompatible && !record.isAuthenticated
     }
@@ -531,7 +574,8 @@ final class SyncCoordinator: ObservableObject {
         guard let localID, canPair(with: id) else { return }
         let session = SyncPairingSession(role: .initiator, localID: localID, peerID: id)
         activePairing = ActivePairing(peer: id, role: .initiator, peerCommitment: nil, session: session,
-                                      deadlineTick: tickCount + Self.pairingTimeoutTicks)
+                                      deadlineTick: tickCount + Self.pairingTimeoutTicks,
+                                      armedAtTick: tickCount + Self.pairingArmTicks)
         pairing = SyncPairingState(peer: id, peerName: displayName(id), role: .initiator, phase: .waitingForPeer)
         sendClear(.pairing(.request(commitment: session.commitment)), to: id)
         publishPeers()
@@ -540,7 +584,7 @@ final class SyncCoordinator: ObservableObject {
     /// The user accepted another Mac's request.
     func acceptPairingRequest() {
         guard let localID, var active = activePairing, active.role == .responder, active.session == nil,
-              pairing?.phase == .incomingRequest else { return }
+              pairing?.phase == .incomingRequest, pairing?.canRespond == true else { return }
         let session = SyncPairingSession(role: .responder, localID: localID, peerID: active.peer,
                                          peerCommitment: active.peerCommitment)
         active.session = session
@@ -552,7 +596,7 @@ final class SyncCoordinator: ObservableObject {
     /// The user says the code on this Mac matches the one on the other.
     func confirmPairingCode() {
         guard var active = activePairing, case .comparing(let code)? = pairing?.phase,
-              let mac = active.session?.confirmationMAC else { return }
+              pairing?.canRespond == true, let mac = active.session?.confirmationMAC else { return }
         active.localConfirmed = true
         activePairing = active
         sendClear(.pairing(.confirm(mac: mac)), to: active.peer)
@@ -607,7 +651,7 @@ final class SyncCoordinator: ObservableObject {
             active.session = session
             activePairing = active
             sendClear(.pairing(.reveal(publicKey: session.publicKey, nonce: session.nonce)), to: id)
-            pairing?.phase = .comparing(code: code)
+            showCode(code)
 
         case .reveal(let publicKey, let nonce):
             guard active.role == .responder, var session = active.session,
@@ -617,7 +661,7 @@ final class SyncCoordinator: ObservableObject {
             }
             active.session = session
             activePairing = active
-            pairing?.phase = .comparing(code: code)
+            showCode(code)
 
         case .confirm(let mac):
             guard let session = active.session, session.hasSecret, !active.peerConfirmed,
@@ -642,14 +686,18 @@ final class SyncCoordinator: ObservableObject {
         // One at a time, and a quiet spell after this Mac turned one down,
         // so requests from the network can't pile up on the user.
         let promptAllowed = lastPairingPromptTick.map { tickCount - $0 >= Self.pairingPromptIntervalTicks } ?? true
+        // A Mac already paired with this one can't pair again from there:
+        // only this Mac's user can start a re-pair (Pair Again), so nobody
+        // on the network can replace a working pairing by claiming its ID.
         guard activePairing == nil, promptAllowed, tickCount >= pairingCooldownUntilTick,
-              commitment.count == SHA256.byteCount else {
+              paired[id] == nil, commitment.count == SHA256.byteCount else {
             sendClear(.pairing(.cancel), to: id)
             return
         }
         lastPairingPromptTick = tickCount
         activePairing = ActivePairing(peer: id, role: .responder, peerCommitment: commitment, session: nil,
-                                      deadlineTick: tickCount + Self.pairingTimeoutTicks)
+                                      deadlineTick: tickCount + Self.pairingTimeoutTicks,
+                                      armedAtTick: tickCount + Self.pairingArmTicks)
         pairing = SyncPairingState(peer: id, peerName: displayName(id), role: .responder, phase: .incomingRequest)
     }
 
@@ -658,6 +706,12 @@ final class SyncCoordinator: ObservableObject {
     private func completePairing() {
         guard let active = activePairing, let key = active.session?.pairingKey else { return }
         activePairing = nil
+        // Never overwrite a pairing this Mac's user didn't choose to replace.
+        if active.role == .responder && (paired[active.peer] != nil || keyStore.key(for: active.peer) != nil) {
+            pairing?.phase = .failed(.verificationFailed)
+            return
+        }
+        unansweredPairingRequests = 0
         do {
             try keyStore.setKey(key, for: active.peer)
         } catch {
@@ -667,6 +721,7 @@ final class SyncCoordinator: ObservableObject {
         pairingKeys[active.peer] = key
         paired[active.peer] = SyncPairedPeer(id: active.peer, name: displayName(active.peer), pairedAt: now())
         savePairings()
+        publishPairedIDs()
         records[active.peer]?.remoteKeyID = SyncCrypto.keyID(for: key)
         pairing?.phase = .paired
         establishSession(with: active.peer)
@@ -677,10 +732,11 @@ final class SyncCoordinator: ObservableObject {
         guard let active = activePairing else { return }
         activePairing = nil
         if notifyPeer { sendClear(.pairing(.cancel), to: active.peer) }
-        if active.role == .responder && (reason == .verificationFailed || reason == .timedOut) {
+        let unanswered = pairing?.phase == .incomingRequest
+        if active.role == .responder && (unanswered || reason == .verificationFailed || reason == .timedOut) {
             startPairingCooldown()
         }
-        if pairing?.phase == .incomingRequest {
+        if unanswered {
             // Nobody here answered yet: the prompt just goes away.
             pairing = nil
         } else {
@@ -694,10 +750,24 @@ final class SyncCoordinator: ObservableObject {
     }
 
     private func startPairingCooldown() {
-        pairingCooldownUntilTick = tickCount + Self.pairingCooldownTicks
+        unansweredPairingRequests += 1
+        let doublings = min(unansweredPairingRequests - 1, 8)
+        pairingCooldownUntilTick = tickCount + min(Self.pairingCooldownTicks << doublings, Self.maxPairingCooldownTicks)
+    }
+
+    /// Puts the code on screen; Codes Match takes answers once it's armed.
+    private func showCode(_ code: String) {
+        activePairing?.armedAtTick = tickCount + Self.pairingArmTicks
+        pairing?.phase = .comparing(code: code)
+        pairing?.canRespond = false
     }
 
     // MARK: - Stored pairings
+
+    /// Tells the transport which Macs always get a place in its tables.
+    private func publishPairedIDs() {
+        transport.setPreferredPeers(Set(paired.keys))
+    }
 
     private func loadPairings() {
         paired = Dictionary(pairedPeerStore.load().map { ($0.id, $0) }, uniquingKeysWith: { $1 })
@@ -714,7 +784,10 @@ final class SyncCoordinator: ObservableObject {
     private func forgetPairing(_ id: DeviceID) {
         keyStore.removeKey(for: id)
         pairingKeys[id] = nil
-        if paired.removeValue(forKey: id) != nil { savePairings() }
+        if paired.removeValue(forKey: id) != nil {
+            savePairings()
+            publishPairedIDs()
+        }
         if var record = records[id] {
             record.secure = nil
             record.isAuthenticated = false
@@ -748,10 +821,22 @@ final class SyncCoordinator: ObservableObject {
     }
 
     /// Creates a record for `id` if there's room. Returns whether one exists.
+    /// Paired Macs are always admitted. Other Macs share `maxPeers` places;
+    /// when those are full, one that isn't connected (only advertised) and
+    /// was heard from least recently makes room.
     private func ensureRecord(_ id: DeviceID) -> Bool {
         if records[id] != nil { return true }
-        guard records.count < Self.maxPeers else { return false }
-        records[id] = PeerRecord(id: id)
+        if paired[id] == nil {
+            let unpaired = records.values.filter { paired[$0.id] == nil }
+            if unpaired.count >= Self.maxPeers {
+                let idle = unpaired.filter { !$0.isConnected && activePairing?.peer != $0.id }
+                guard let evict = idle.min(by: { ($0.lastHeardTick, $0.id) < ($1.lastHeardTick, $1.id) }) else {
+                    return false
+                }
+                records[evict.id] = nil
+            }
+        }
+        records[id] = PeerRecord(id: id, lastHeardTick: tickCount)
         return true
     }
 
@@ -781,6 +866,7 @@ final class SyncCoordinator: ObservableObject {
 
     private func sendClear(_ message: SyncMessage, to peer: DeviceID) {
         guard let localID else { return }
+        records[peer]?.lastSentTick = tickCount
         transport.send(SyncEnvelope(sender: localID, payload: message), to: peer)
     }
 
@@ -789,6 +875,7 @@ final class SyncCoordinator: ObservableObject {
         guard let localID, var secure = records[peer]?.secure else { return false }
         guard let box = try? secure.seal(message) else { return false }
         records[peer]?.secure = secure
+        records[peer]?.lastSentTick = tickCount
         transport.send(SyncEnvelope(sender: localID, payload: .sealed(box)), to: peer)
         return true
     }

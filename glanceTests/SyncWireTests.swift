@@ -338,6 +338,68 @@ final class SyncWireTests: XCTestCase {
         XCTAssertTrue(loop.isClosed)
     }
 
+    func testCoreKeepsAnAuthenticatedChannelOverASpoofedHello() throws {
+        let (core, events) = makeCore(high)
+        let real = FakeChannel()
+        core.inboundAccepted(real, now: 0)
+        core.received(try frame(SyncEnvelope(sender: low, payload: .hello(hello))), on: real, now: 0)
+        _ = events()
+        core.markAuthenticated(low)
+
+        // Anyone can open a connection and say hello as `low`.
+        let spoof = FakeChannel()
+        core.inboundAccepted(spoof, now: 1)
+        core.received(try frame(SyncEnvelope(sender: low, payload: .hello(hello))), on: spoof, now: 1)
+        XCTAssertTrue(spoof.isClosed)
+        XCTAssertFalse(real.isClosed)
+        XCTAssertEqual(events(), [], "the coordinator never sees it")
+        core.send(SyncEnvelope(sender: high, payload: .goodbye), to: low)
+        XCTAssertEqual(real.written.count, 1, "traffic stays on the authenticated channel")
+
+        // Once the real channel is gone, a reconnect goes through as before.
+        core.channelClosed(real, now: 2)
+        let reconnect = FakeChannel()
+        core.inboundAccepted(reconnect, now: 3)
+        core.received(try frame(SyncEnvelope(sender: low, payload: .hello(hello))), on: reconnect, now: 3)
+        XCTAssertEqual(events(), [.disconnected(low), .connected(low), .received(SyncEnvelope(sender: low, payload: .hello(hello)))])
+    }
+
+    func testBrowseResultsMustBeNamedAfterTheirDeviceID() {
+        func candidate(_ name: String?, id: DeviceID, endpoint: String) -> SyncBrowseCandidate<String> {
+            SyncBrowseCandidate(instanceName: name, txt: ["v": "1", "id": id.rawValue, "name": "Mac", "app": "1"],
+                                endpoint: endpoint)
+        }
+        let selected = BonjourSyncTransport.select([
+            candidate(high.rawValue.uppercased(), id: high, endpoint: "wifi"),
+            candidate(other.rawValue, id: high, endpoint: "impostor"),  // claims high's ID under its own name
+            candidate(nil, id: other, endpoint: "unnamed"),
+            candidate(low.rawValue, id: low, endpoint: "self"),
+        ], localID: low, current: [:])
+        XCTAssertEqual(selected.mapValues(\.1), [high: "wifi"])
+
+        // Same Mac on two interfaces: the endpoint already in use wins.
+        let twice = [candidate(high.rawValue, id: high, endpoint: "ethernet"),
+                     candidate(high.rawValue, id: high, endpoint: "wifi")]
+        XCTAssertEqual(BonjourSyncTransport.select(twice, localID: low, current: [high: "wifi"])[high]?.1, "wifi")
+        XCTAssertEqual(BonjourSyncTransport.select(twice.reversed(), localID: low, current: [high: "ethernet"])[high]?.1,
+                       "ethernet")
+    }
+
+    func testPreferredPeersAlwaysFitInTheAdvertisedTable() {
+        let (core, _) = makeCore(low)
+        func ad(_ id: DeviceID) -> SyncAdvertisement { SyncAdvertisement(deviceID: id, name: "Mac", appVersion: "1") }
+        for n in 0..<SyncLinkCore.maxAdvertisedPeers {
+            core.peerAdvertised(ad(DeviceID(String(format: "00000000-0000-0000-0001-%012x", n))!), now: 0)
+        }
+        core.peerAdvertised(ad(other), now: 0)
+        XCTAssertNil(core.advertisedPeers[other], "full")
+
+        core.preferredPeers = [high]
+        core.peerAdvertised(ad(high), now: 0)
+        XCTAssertNotNil(core.advertisedPeers[high], "a paired Mac makes room")
+        XCTAssertEqual(core.advertisedPeers.count, SyncLinkCore.maxAdvertisedPeers)
+    }
+
     func testCoreRequiresHelloAsTheFirstInboundFrame() throws {
         let (core, events) = makeCore(high)
         let channel = FakeChannel()

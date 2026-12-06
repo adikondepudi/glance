@@ -186,8 +186,11 @@ final class SyncBreakMirror {
         case .breakStarted(let start):
             receiveStart(start, from: peer, localID: localID)
         case .breakExtended(let retime):
-            guard breaks.runningBreak?.id == retime.breakID else { return }
-            breaks.applyRemote(.extend(id: retime.breakID, remaining: Self.clamped(retime.remaining)))
+            guard let running = breaks.runningBreak, running.id == retime.breakID else { return }
+            // Snoozing adds a minute or so; another Mac can't keep this one
+            // on a break longer than its own long break (or the break itself).
+            let limit = max(breaks.longBreakSeconds, running.duration)
+            breaks.applyRemote(.extend(id: retime.breakID, remaining: min(Self.clamped(retime.remaining), limit)))
         case .breakShortened(let retime):
             guard breaks.runningBreak?.id == retime.breakID else { return }
             breaks.applyRemote(.shorten(id: retime.breakID, remaining: Self.clamped(retime.remaining)))

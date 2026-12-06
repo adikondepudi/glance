@@ -67,6 +67,9 @@ protocol BreakControlling: AnyObject {
     var onLocalEvent: ((BreakLocalEvent) -> Void)? { get set }
     var state: BreakState { get }
     var runningBreak: RunningBreak? { get }
+    /// This Mac's long-break length: the most another Mac can extend a
+    /// running break to (unless the break itself is longer).
+    var longBreakSeconds: Int { get }
     /// Applies a transition from another Mac without reporting it back
     /// through `onLocalEvent`.
     func applyRemote(_ event: RemoteBreakEvent)

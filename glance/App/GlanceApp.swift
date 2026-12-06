@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 import AppKit
 import Combine
 
@@ -38,6 +39,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var screenChangeDebounceTimer: Timer?
     private var syncSettingsObserver: AnyCancellable?
     private var syncPairingObserver: AnyCancellable?
+    private let pairingPrompter = SyncPairingPrompter.live()
 
     /// Sync with the user's other Macs. Created on first use; stays idle (no
     /// network activity) until the user turns sync on.
@@ -104,14 +106,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                     self?.applySyncSettings()
                 }
             }
-        // Another Mac asked to pair: bring up Settings, where the request
-        // waits for Pair or Ignore. One prompt per request.
+        // Another Mac asked to pair: a notification, never focus. Clicking it
+        // opens Settings, where the request waits for Pair or Ignore.
+        UNUserNotificationCenter.current().delegate = self
         syncPairingObserver = sync.$pairing
-            .map { $0?.phase == .incomingRequest ? $0?.peer : nil }
-            .removeDuplicates()
             .receive(on: RunLoop.main)
-            .sink { [weak self] peer in
-                if peer != nil { self?.showSettingsWindow() }
+            .sink { [weak self] pairing in
+                self?.pairingPrompter.update(pairing)
             }
     }
 
@@ -657,5 +658,29 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         onboardingWindow = window
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+}
+
+// MARK: - Pairing notifications
+
+extension AppDelegate: UNUserNotificationCenterDelegate {
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                            didReceive response: UNNotificationResponse,
+                                            withCompletionHandler completionHandler: @escaping () -> Void) {
+        if response.notification.request.identifier.hasPrefix(SyncPairingPrompter.notificationPrefix) {
+            // The user clicked: opening (and activating) Settings is theirs to ask for.
+            Task { @MainActor in self.showSettingsWindow() }
+        }
+        completionHandler()
+    }
+
+    /// Pairing requests show even while glance is frontmost; everything else
+    /// keeps the default of not showing then.
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                            willPresent notification: UNNotification,
+                                            withCompletionHandler completionHandler:
+                                                @escaping (UNNotificationPresentationOptions) -> Void) {
+        let isPairing = notification.request.identifier.hasPrefix(SyncPairingPrompter.notificationPrefix)
+        completionHandler(isPairing ? [.banner, .sound] : [])
     }
 }

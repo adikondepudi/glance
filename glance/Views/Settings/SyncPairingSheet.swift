@@ -69,13 +69,15 @@ struct SyncPairingView: View {
             case .incomingRequest:
                 Button("Ignore", role: .cancel) { sync.cancelPairing() }
                     .keyboardShortcut(.cancelAction)
+                // Deliberately no default button, and disabled for a moment:
+                // Return pressed in another app must never accept a pairing.
                 Button("Pair") { sync.acceptPairingRequest() }
-                    .keyboardShortcut(.defaultAction)
+                    .disabled(!state.canRespond)
             case .comparing:
                 Button("Cancel", role: .cancel) { sync.cancelPairing() }
                     .keyboardShortcut(.cancelAction)
                 Button("Codes Match") { sync.confirmPairingCode() }
-                    .keyboardShortcut(.defaultAction)
+                    .disabled(!state.canRespond)
             case .waitingForPeer, .waitingForPeerConfirmation:
                 Button("Cancel", role: .cancel) { sync.cancelPairing() }
                     .keyboardShortcut(.cancelAction)

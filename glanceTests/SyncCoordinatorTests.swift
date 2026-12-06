@@ -149,6 +149,23 @@ final class SyncCoordinatorTests: XCTestCase {
         XCTAssertEqual(peer(idB, in: a)?.countdown?.secondsRemaining, 19)
     }
 
+    func testOutOfRangeCountdownsAreClampedNotTrusted() throws {
+        let (a, b) = connectedPair()
+        countdowns[idB] = SyncCountdown(phase: .working, secondsRemaining: Int.min)
+        tick(a, b, times: 2)
+        XCTAssertEqual(peer(idB, in: a)?.countdown?.secondsRemaining, 0)
+        tick(a)  // rolling it forward used to overflow
+        XCTAssertEqual(peer(idB, in: a)?.countdown?.secondsRemaining, 0)
+
+        countdowns[idB] = SyncCountdown(phase: .onBreak, secondsRemaining: Int.max)
+        tick(a, b, times: 2)
+        let seconds = try XCTUnwrap(peer(idB, in: a)?.countdown?.secondsRemaining)
+        XCTAssertTrue((SyncCountdown.maxSeconds - 2...SyncCountdown.maxSeconds).contains(seconds))
+
+        XCTAssertEqual(SyncCountdown(phase: .working, secondsRemaining: Int.min).advanced(by: Int.max).secondsRemaining, 0)
+        XCTAssertEqual(SyncCountdown(phase: .working, secondsRemaining: Int.max).advanced(by: 1).secondsRemaining, Int.max - 1)
+    }
+
     func testRenamingResendsHello() {
         let (a, b) = connectedPair()
         b.setDeviceName("Kitchen iMac")
