@@ -112,7 +112,7 @@ final class SyncInterfaceFilterTests: XCTestCase {
         XCTAssertFalse(Filter.isLocalRoute(local: v4("10.8.0.2"), remote: v4("10.8.0.1"),
                                            pathInterface: nil, interfaces: mac))
         XCTAssertFalse(Filter.isLocalRoute(local: v4("192.168.1.10"), remote: v4("10.8.0.1"),
-                                           pathInterface: "utun3", interfaces: mac), "Network.framework names the tunnel")
+                                           pathInterface: "utun3", interfaces: mac), "a dialed connection's path names the tunnel")
         XCTAssertFalse(Filter.isLocalRoute(local: v6("fd7a:115c:a1e0::5"), remote: v6("fd7a:115c:a1e0::9"),
                                            pathInterface: nil, interfaces: mac), "Tailscale's unique local addresses")
         XCTAssertFalse(Filter.isLocalRoute(local: v4("192.168.192.5"), remote: v4("192.168.192.7"),
@@ -121,6 +121,35 @@ final class SyncInterfaceFilterTests: XCTestCase {
                                            pathInterface: nil, interfaces: mac), "link-local on a tunnel")
         XCTAssertFalse(Filter.isLocalRoute(local: v6("fe80::aa", scope: "en0"), remote: v6("fe80::bb", scope: "utun3"),
                                            pathInterface: nil, interfaces: mac), "peer scoped to a tunnel")
+    }
+
+    func testAcceptedConnectionsAreJudgedByTheirLocalAddressNotTheirPath() {
+        // An accepted connection's path lists the listener's interfaces in
+        // system order, not the one it arrived on: with a full-tunnel VPN up
+        // (here reconnected as utun9 after a wake), the tunnel can come first.
+        let listed = ["utun9", "en0", "lo0"]
+        var interfaces = mac
+        interfaces.append(iface("utun9", v4("10.20.0.7"), mask: mask32))
+        let accepted = Filter.routeInterface(pathInterfaces: listed, outbound: false)
+        XCTAssertNil(accepted)
+        XCTAssertTrue(Filter.isLocalRoute(local: v4("192.168.1.10"), remote: v4("192.168.1.20"),
+                                          pathInterface: accepted, interfaces: interfaces), "arrived on Wi-Fi")
+        XCTAssertTrue(Filter.isLocalRoute(local: v6("fe80::aa", scope: "en0"), remote: v6("fe80::bb", scope: "en0"),
+                                          pathInterface: accepted, interfaces: interfaces), "link-local on Wi-Fi")
+        XCTAssertFalse(Filter.isLocalRoute(local: v4("10.20.0.7"), remote: v4("10.20.0.1"),
+                                           pathInterface: accepted, interfaces: interfaces), "arrived on the VPN")
+        XCTAssertFalse(Filter.isLocalRoute(local: v6("fe80::aa", scope: "utun9"), remote: v6("fe80::bb", scope: "utun9"),
+                                           pathInterface: accepted, interfaces: interfaces), "link-local on the VPN")
+
+        // A dialed connection's path names its route, so a tunnel there is refused.
+        XCTAssertEqual(Filter.routeInterface(pathInterfaces: listed, outbound: true), "utun9")
+        XCTAssertFalse(Filter.isLocalRoute(local: v4("192.168.1.10"), remote: v4("192.168.1.20"),
+                                           pathInterface: Filter.routeInterface(pathInterfaces: listed, outbound: true),
+                                           interfaces: interfaces))
+        XCTAssertTrue(Filter.isLocalRoute(local: v4("192.168.1.10"), remote: v4("192.168.1.20"),
+                                          pathInterface: Filter.routeInterface(pathInterfaces: ["en0"], outbound: true),
+                                          interfaces: interfaces))
+        XCTAssertNil(Filter.routeInterface(pathInterfaces: [], outbound: true), "the path says nothing")
     }
 
     func testAddressOnBothALocalInterfaceAndATunnelIsRefused() {
