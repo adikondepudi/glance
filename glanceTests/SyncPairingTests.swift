@@ -468,9 +468,11 @@ final class SyncPairingTests: XCTestCase {
         a.pair(with: idB)
         network.pump()
         XCTAssertNil(b.pairing, "no prompt on B")
-        XCTAssertEqual(a.pairing?.phase, .failed(.declined))
+        XCTAssertEqual(a.pairing?.phase, .waitingForPeer, "held on B until B's user chooses Pair Again")
+        XCTAssertEqual(a.pairing?.isPairAgain, true)
         XCTAssertEqual(key(idB, for: idA), original)
-        a.cancelPairing()
+        a.cancelPairing()  // withdrawn: nothing waits on B any more
+        network.pump()
 
         // B's own user can still repair it from B.
         XCTAssertTrue(b.canPair(with: idA))
@@ -708,6 +710,295 @@ final class SyncPairingTests: XCTestCase {
         XCTAssertTrue(a.isTrusted(idB))
         XCTAssertTrue(b.isTrusted(idA))
         XCTAssertEqual(key(idA, for: idB), key(idB, for: idA), "the old key was replaced")
+    }
+
+    // MARK: - Recovering a broken pairing
+
+    private let keyOne = SymmetricKey(data: Data(repeating: 1, count: 32))
+    private let keyTwo = SymmetricKey(data: Data(repeating: 2, count: 32))
+
+    /// A and B both paired, with different keys.
+    private func mismatchedPair() -> (SyncCoordinator, SyncCoordinator) {
+        stores[idA] = SyncTestStores()
+        stores[idA]!.seedPairing(local: idA, with: idB, key: keyOne, name: "Studio iMac")
+        stores[idB] = SyncTestStores()
+        stores[idB]!.seedPairing(local: idB, with: idA, key: keyTwo, name: "MacBook Pro")
+        return nearbyPair()
+    }
+
+    /// Both Macs show the same code, armed; confirms on both; checks they
+    /// end up trusted with one shared key.
+    private func finishPairing(_ a: SyncCoordinator, _ b: SyncCoordinator,
+                               file: StaticString = #filePath, line: UInt = #line) {
+        waitForArming(a, b)
+        XCTAssertNotNil(a.pairing?.code, file: file, line: line)
+        XCTAssertEqual(a.pairing?.code, b.pairing?.code, "both Macs show the same code", file: file, line: line)
+        a.confirmPairingCode()
+        b.confirmPairingCode()
+        network.pump()
+        XCTAssertEqual(a.pairing?.phase, .paired, file: file, line: line)
+        XCTAssertEqual(b.pairing?.phase, .paired, file: file, line: line)
+        XCTAssertTrue(a.isTrusted(idB), file: file, line: line)
+        XCTAssertTrue(b.isTrusted(idA), file: file, line: line)
+        XCTAssertNotNil(key(idA, for: idB), file: file, line: line)
+        XCTAssertEqual(key(idA, for: idB), key(idB, for: idA), file: file, line: line)
+        for (coordinator, other) in [(a, idB), (b, idA)] {
+            XCTAssertEqual(peer(other, in: coordinator)?.status, .online, file: file, line: line)
+            XCTAssertNil(peer(other, in: coordinator)?.pairingProblem, file: file, line: line)
+        }
+        a.cancelPairing()
+        b.cancelPairing()
+    }
+
+    /// Something on the network claiming to be `id` without its key: a bare
+    /// transport that says hello with `keyID` on every connection and sends
+    /// nothing else unless the test makes it.
+    private func spoof(_ id: DeviceID, keyID: String?) -> InMemorySyncTransport {
+        let transport = network.makeTransport()
+        transport.onEvent = { [unowned transport] event in
+            guard case .connected(let peer) = event else { return }
+            transport.send(SyncEnvelope(sender: id, payload: .hello(Self.spoofedHello(keyID: keyID))), to: peer)
+        }
+        transport.start(advertising: SyncAdvertisement(deviceID: id, name: "MacBook Pro", appVersion: "1.2.0"))
+        return transport
+    }
+
+    private static func spoofedHello(keyID: String?) -> SyncHello {
+        SyncHello(name: "MacBook Pro", appVersion: "1.2.0", protocolVersion: 1, minProtocolVersion: 1,
+                  capabilities: SyncCoordinator.capabilities,
+                  nonce: SyncCrypto.randomBytes(SyncCrypto.nonceLength).base64EncodedString(), keyID: keyID)
+    }
+
+    func testALostFinalConfirmationIsDetectedOnBothMacsAndPairAgainFixesIt() throws {
+        let (a, b) = nearbyPair()
+        let code = try XCTUnwrap(requestAndAccept(a, b))
+        a.confirmPairingCode()
+        network.pump()
+        // B's "codes match" never reaches A: B finishes, A doesn't.
+        network.setBlackhole(from: idB, to: idA, true)
+        b.confirmPairingCode()
+        network.pump()
+        XCTAssertEqual(b.pairing?.phase, .paired)
+        XCTAssertEqual(a.pairing?.phase, .waitingForPeerConfirmation(code: code))
+        b.cancelPairing()  // Done
+
+        // B gives up on the silent connection; A's pairing ends with it.
+        tick(a, b, times: SyncCoordinator.peerTimeoutTicks)
+        XCTAssertEqual(a.pairing?.phase, .failed(.connectionLost))
+        a.cancelPairing()
+        network.setBlackhole(from: idB, to: idA, false)
+        network.advance(by: 1)
+        network.pump()
+
+        XCTAssertTrue(stores[idA]!.keys.keys.isEmpty, "A rolled its key back")
+        XCTAssertTrue(stores[idA]!.peers.peers.isEmpty)
+        XCTAssertNotNil(key(idB, for: idA), "B kept its pairing")
+        XCTAssertEqual(peer(idA, in: b)?.status, .needsPairing)
+        XCTAssertEqual(peer(idA, in: b)?.pairingProblem, .notPairedThere)
+        XCTAssertEqual(peer(idB, in: a)?.isPaired, false)
+        XCTAssertEqual(peer(idB, in: a)?.status, .online)
+        XCTAssertEqual(peer(idB, in: a)?.pairingProblem, .unfinishedHere, "Pairing didn't finish, in Nearby")
+
+        // Pair Again on B; A, not paired, prompts as usual.
+        XCTAssertTrue(b.canPair(with: idA))
+        b.pair(with: idA)
+        network.pump()
+        XCTAssertEqual(a.pairing?.phase, .incomingRequest)
+        waitForArming(a, b)
+        a.acceptPairingRequest()
+        network.pump()
+        finishPairing(a, b)
+    }
+
+    func testTheMacWhosePairingDidntFinishCanStartPairAgain() throws {
+        stores[idB] = SyncTestStores()
+        stores[idB]!.seedPairing(local: idB, with: idA, name: "MacBook Pro")
+        let original = try XCTUnwrap(key(idB, for: idA))
+        let (a, b) = nearbyPair()
+        XCTAssertEqual(peer(idB, in: a)?.pairingProblem, .unfinishedHere)
+        XCTAssertEqual(peer(idA, in: b)?.pairingProblem, .notPairedThere)
+
+        // Pair on A: B is paired with A, so it doesn't prompt; the request
+        // waits there and nothing on B changes.
+        a.pair(with: idB)
+        network.pump()
+        XCTAssertNil(b.pairing)
+        XCTAssertEqual(a.pairing?.phase, .waitingForPeer)
+        XCTAssertEqual(a.pairing?.isPairAgain, true, "A says to choose Pair Again on B")
+        tick(a, b, times: 5)  // walking over to B
+        XCTAssertEqual(key(idB, for: idA), original)
+        XCTAssertEqual(b.pairedPeers.map(\.id), [idA])
+
+        // Pair Again on B answers it: the codes appear on both.
+        b.pair(with: idA)
+        network.pump()
+        XCTAssertEqual(b.pairing?.role, .responder)
+        finishPairing(a, b)
+        XCTAssertNotEqual(key(idB, for: idA), original)
+    }
+
+    func testMismatchedKeysAreDetectedOnBothMacsAndPairAgainFixesThem() {
+        let (a, b) = mismatchedPair()
+        tick(a, b, times: SyncCoordinator.peerTimeoutTicks + 2)
+        for (coordinator, other) in [(a, idB), (b, idA)] {
+            XCTAssertEqual(peer(other, in: coordinator)?.status, .needsPairing)
+            XCTAssertEqual(peer(other, in: coordinator)?.pairingProblem, .keysDontMatch)
+            XCTAssertTrue(coordinator.canPair(with: other))
+        }
+        XCTAssertEqual(network.dials.count, 1, "no reconnect loop")
+
+        // Pair Again on A: held on B, which keeps its key and shows nothing.
+        a.pair(with: idB)
+        network.pump()
+        XCTAssertNil(b.pairing)
+        XCTAssertEqual(a.pairing?.isPairAgain, true)
+        XCTAssertEqual(key(idB, for: idA), keyTwo.bytes)
+
+        // Pair Again on B: both compare codes.
+        b.pair(with: idA)
+        network.pump()
+        waitForArming(a, b)
+        a.confirmPairingCode()
+        network.pump()
+        XCTAssertEqual(key(idB, for: idA), keyTwo.bytes, "B's key stays until B's user confirms")
+        XCTAssertFalse(b.isTrusted(idA))
+        finishPairing(a, b)
+        XCTAssertNotEqual(key(idA, for: idB), keyOne.bytes)
+        XCTAssertNotEqual(key(idA, for: idB), keyTwo.bytes)
+    }
+
+    func testPairAgainOnBothMacsAtOnce() {
+        let (a, b) = mismatchedPair()
+        a.pair(with: idB)
+        b.pair(with: idA)
+        network.pump()
+        XCTAssertEqual(a.pairing?.role, .initiator, "the lower DeviceID's request goes ahead")
+        XCTAssertEqual(b.pairing?.role, .responder)
+        finishPairing(a, b)
+    }
+
+    func testCancellingPairAgainKeepsTheOldKeysOnBothMacs() {
+        let (a, b) = mismatchedPair()
+        a.pair(with: idB)
+        network.pump()
+        b.pair(with: idA)
+        network.pump()
+        waitForArming(a, b)
+        a.confirmPairingCode()
+        b.cancelPairing()  // the codes didn't match
+        network.pump()
+        XCTAssertEqual(a.pairing?.phase, .failed(.cancelled))
+        XCTAssertEqual(key(idA, for: idB), keyOne.bytes, "A's old key is back")
+        XCTAssertEqual(key(idB, for: idA), keyTwo.bytes)
+        XCTAssertEqual(a.pairedPeers.map(\.id), [idB])
+        XCTAssertEqual(b.pairedPeers.map(\.id), [idA])
+        XCTAssertEqual(peer(idA, in: b)?.pairingProblem, .keysDontMatch)
+    }
+
+    func testAKeyLeftFromAPairingThatNeverFinishedDoesntBlockPairing() throws {
+        // B quit between Codes Match and the end of a pairing once.
+        stores[idB] = SyncTestStores()
+        try stores[idB]!.keys.setKey(SymmetricKey(data: Data(repeating: 9, count: 32)), for: idA)
+        let (a, b) = nearbyPair()
+        XCTAssertNil(peer(idA, in: b)?.pairingProblem, "a stray key is no pairing")
+        XCTAssertNil(peer(idB, in: a)?.pairingProblem)
+        XCTAssertNotNil(requestAndAccept(a, b))
+        finishPairing(a, b)
+    }
+
+    // MARK: - Forged mismatches
+
+    func testAForgedKeyIDNeverTouchesTheKeyOrTheTrust() throws {
+        let (first, b) = nearbyPair()
+        pairAB(first, b)
+        let original = try XCTUnwrap(key(idB, for: idA))
+        XCTAssertFalse(b.canPair(with: idA), "nothing to fix while the pairing works")
+        first.stop()
+        network.pump()
+
+        // Something else claims to be A, with a key ID that doesn't match.
+        let spoofer = spoof(idA, keyID: "0123456789abcdef")
+        network.pump()
+        XCTAssertEqual(peer(idA, in: b)?.status, .needsPairing)
+        XCTAssertEqual(peer(idA, in: b)?.pairingProblem, .keysDontMatch, "shown, nothing more")
+
+        // It asks to pair, then says unpair and goodbye in the clear.
+        let forged: [SyncMessage] = [.pairing(.request(commitment: Data(repeating: 7, count: 32))), .unpair, .goodbye]
+        for message in forged {
+            spoofer.send(SyncEnvelope(sender: idA, payload: message), to: idB)
+        }
+        network.pump()
+        tick(b, times: 3)
+        XCTAssertNil(b.pairing, "no prompt")
+        XCTAssertEqual(key(idB, for: idA), original)
+        XCTAssertEqual(stores[idB]!.peers.peers.map(\.id), [idA])
+        XCTAssertEqual(b.pairedPeers.map(\.id), [idA])
+
+        // Once it's gone, the real A is trusted at once.
+        spoofer.stop()
+        network.pump()
+        let a = makeCoordinator(idA, name: "MacBook Pro")
+        a.start()
+        network.pump()
+        XCTAssertTrue(b.isTrusted(idA))
+        XCTAssertTrue(a.isTrusted(idB))
+        XCTAssertNil(peer(idA, in: b)?.pairingProblem)
+        XCTAssertEqual(key(idB, for: idA), original)
+    }
+
+    func testAMatchingKeyIDWithoutTheKeyCantVerifyAndChangesNothing() throws {
+        let (first, b) = nearbyPair()
+        pairAB(first, b)
+        let original = try XCTUnwrap(key(idB, for: idA))
+        first.stop()
+        network.pump()
+
+        // The key ID is public: a spoofer can copy it, but not seal with the key.
+        let spoofer = spoof(idA, keyID: SyncCrypto.keyID(for: SymmetricKey(data: original)))
+        network.pump()
+        XCTAssertEqual(peer(idA, in: b)?.status, .connecting, "waiting for its sealed hello")
+        XCTAssertNil(peer(idA, in: b)?.pairingProblem)
+
+        // It keeps talking in the clear, but never proves the key.
+        for _ in 0..<SyncCoordinator.verificationTimeoutTicks {
+            spoofer.send(SyncEnvelope(sender: idA, payload: .hello(Self.spoofedHello(keyID: nil))), to: idB)
+            tick(b)
+        }
+        XCTAssertEqual(peer(idA, in: b)?.status, .needsPairing)
+        XCTAssertEqual(peer(idA, in: b)?.pairingProblem, .couldNotVerify)
+        XCTAssertTrue(b.canPair(with: idA), "Pair Again is offered")
+
+        // A sealed hello that doesn't open drops the connection, nothing more.
+        let garbage = SyncSealedBox(counter: 1, box: Data(repeating: 0, count: 64).base64EncodedString())
+        spoofer.send(SyncEnvelope(sender: idA, payload: .sealed(garbage)), to: idB)
+        network.pump()
+        XCTAssertFalse(b.isTrusted(idA))
+        XCTAssertEqual(key(idB, for: idA), original)
+        XCTAssertEqual(b.pairedPeers.map(\.id), [idA])
+        network.advance(by: 1)
+        network.pump()
+        XCTAssertEqual(peer(idA, in: b)?.pairingProblem, .couldNotVerify, "still flagged after it dials again")
+
+        // Pair Again goes to whatever answers as A; this one can't finish it.
+        // The pairing's own deadline applies, not the heartbeat timeout.
+        b.pair(with: idA)
+        network.pump()
+        tick(b, times: SyncCoordinator.peerTimeoutTicks + 2)
+        XCTAssertEqual(b.pairing?.phase, .waitingForPeer)
+        b.cancelPairing()
+        network.pump()
+        XCTAssertEqual(key(idB, for: idA), original)
+        XCTAssertEqual(b.pairedPeers.map(\.id), [idA])
+
+        spoofer.stop()
+        network.pump()
+        let a = makeCoordinator(idA, name: "MacBook Pro")
+        a.start()
+        network.pump()
+        XCTAssertTrue(b.isTrusted(idA))
+        XCTAssertNil(peer(idA, in: b)?.pairingProblem, "cleared once the real A proves the key")
+        XCTAssertEqual(peer(idA, in: b)?.status, .online)
+        XCTAssertEqual(key(idB, for: idA), original)
     }
 
     // MARK: - Persistence

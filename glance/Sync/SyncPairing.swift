@@ -14,6 +14,13 @@ import CryptoKit
 //   other side's confirmation MAC checked out.
 //   cancel   either way, any time: abort, store nothing.
 //
+// Pair Again uses the same exchange. A Mac that already holds a pairing with
+// the other never prompts for its request (anyone can claim a DeviceID in the
+// clear); the request waits until that Mac's user chooses Pair Again for it,
+// which answers it. If both users choose it at once, the lower DeviceID's
+// request goes ahead. The old key stays in use until the new pairing
+// finishes, and is put back if it doesn't (see SyncPairingProblem).
+//
 // Because the initiator commits before seeing the responder's key and nonce,
 // and the responder's nonce is fixed before the initiator reveals, a
 // machine-in-the-middle can't grind its keys to make both screens show the
@@ -294,6 +301,9 @@ struct SyncPairingState: Equatable {
     /// Whether Pair or Codes Match work yet: false for the first moments
     /// after each appears (`SyncCoordinator.pairingArmTicks`).
     var canRespond = false
+    /// Initiator: the other Mac says it already holds a pairing with this
+    /// one, so it gets no prompt; its user continues with Pair Again there.
+    var isPairAgain = false
 
     var code: String? {
         switch phase {
@@ -322,4 +332,34 @@ enum SyncPairingFailure: Equatable {
     case verificationFailed
     /// The pairing checked out but the key couldn't be saved.
     case couldNotSave
+}
+
+// MARK: - Broken pairings
+
+/// Why the pairing with another Mac doesn't work, as this Mac sees it on the
+/// current connection. Pairing can leave the two Macs out of step: each saves
+/// the key once its own user confirmed and the other Mac's confirmation
+/// arrived, so if the last confirmation is lost, only one of them finishes.
+/// A Mac can also lose its key, or be unpaired while the other is away.
+///
+/// Worked out from what the other Mac says in the clear (its hello's key ID)
+/// and from sealed frames that don't open, all of which anyone on the network
+/// can forge for any DeviceID. So a problem only changes what the Sync tab
+/// shows and enables Pair Again; it never removes, replaces or downgrades a
+/// key, and never untrusts a Mac. Only a pairing that finishes, codes
+/// compared on both Macs, replaces a key.
+enum SyncPairingProblem: Equatable {
+    /// Paired here, but the other Mac holds no pairing with this one: it
+    /// never finished pairing, or was unpaired while this Mac was away.
+    case notPairedThere
+    /// Both Macs hold a pairing with each other, but not the same one.
+    case keysDontMatch
+    /// Listed as paired here, but this Mac's key is gone from the keychain.
+    case missingKey
+    /// The key IDs match, but the other Mac's sealed hello didn't open, or
+    /// didn't come in time: it couldn't prove it holds the key.
+    case couldNotVerify
+    /// Not paired here, but the other Mac says it is: pairing finished on
+    /// that Mac and not on this one.
+    case unfinishedHere
 }

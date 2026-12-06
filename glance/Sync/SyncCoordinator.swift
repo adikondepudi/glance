@@ -16,8 +16,9 @@ struct SyncPeer: Identifiable, Equatable {
         /// Speaks a protocol version this build can't, or can't pair; one of
         /// the two Macs needs a glance update.
         case needsUpdate
-        /// Paired here, but the other Mac doesn't hold the same pairing (it
-        /// was unpaired there while this Mac was away, or lost its key).
+        /// Paired here, but the pairing needs attention: the other Mac
+        /// doesn't hold the same one, or couldn't prove it does
+        /// (`SyncPeer.pairingProblem` says which). Pair Again fixes it.
         case needsPairing
         /// Paired, but not on the network right now.
         case offline
@@ -31,6 +32,9 @@ struct SyncPeer: Identifiable, Equatable {
     var countdown: SyncCountdown?
     var isPaired = false
     var pairedAt: Date?
+    /// Set for a paired Mac that `needsPairing`, and for a nearby one that
+    /// says it's paired with this Mac (`.unfinishedHere`). Display only.
+    var pairingProblem: SyncPairingProblem?
 }
 
 /// Runs sync for this Mac: discovery, pairing, and presence. Keeps a table of
@@ -75,6 +79,10 @@ final class SyncCoordinator: ObservableObject {
     /// Return or click meant for something else can't answer a prompt that
     /// just popped up.
     static let pairingArmTicks = 2
+    /// A paired Mac whose key ID matches proves the key with its sealed
+    /// hello right after its cleartext one; without that by now, the
+    /// pairing needs attention (`SyncPairingProblem.couldNotVerify`).
+    static let verificationTimeoutTicks = 5
 
     @Published private(set) var isRunning = false
     /// Every known Mac, paired or nearby, sorted by name.
@@ -131,6 +139,10 @@ final class SyncCoordinator: ObservableObject {
         var lastSentTick = 0
         var countdown: SyncCountdown?
         var countdownTick = 0
+        /// Paired, the key IDs matched, and still a sealed hello didn't open
+        /// or didn't come in time. Kept across reconnects until a sealed
+        /// frame opens or a new pairing finishes; display only.
+        var failedVerification = false
 
         // Per connection.
         var localNonce: Data?
@@ -141,8 +153,17 @@ final class SyncCoordinator: ObservableObject {
         var canPair = false
         /// Set once both sides have each other's nonce and the same key.
         var secure: SyncSecureChannel?
+        /// When `secure` was set up.
+        var sessionTick = 0
         /// A sealed frame from this peer opened on this connection.
         var isAuthenticated = false
+        /// Not paired here, yet the peer sent sealed frames: it thinks it is.
+        var sentSealedUnpaired = false
+        /// A request from a Mac already paired with this one. It never
+        /// prompts: it waits here until this Mac's user chooses Pair Again
+        /// for that Mac, which answers it, or until it's withdrawn, out of
+        /// time, or its connection ends.
+        var heldPairingRequest: HeldPairingRequest?
 
         mutating func resetConnection() {
             helloReceived = false
@@ -154,7 +175,14 @@ final class SyncCoordinator: ObservableObject {
             canPair = false
             secure = nil
             isAuthenticated = false
+            sentSealedUnpaired = false
+            heldPairingRequest = nil
         }
+    }
+
+    private struct HeldPairingRequest {
+        let commitment: Data
+        let expiresAtTick: Int
     }
 
     private struct ActivePairing {
@@ -167,6 +195,10 @@ final class SyncCoordinator: ObservableObject {
         let deadlineTick: Int
         /// When the prompt on screen starts taking answers.
         var armedAtTick: Int
+        /// This Mac's user started it (Pair, Pair Again), rather than
+        /// accepting a request that came in. Only such a pairing may replace
+        /// one this Mac already holds.
+        var startedHere: Bool
         var localConfirmed = false
         var peerConfirmed = false
         /// The new key is already in the key store (written before this Mac
@@ -332,6 +364,12 @@ final class SyncCoordinator: ObservableObject {
 
         for id in records.keys.sorted() {
             guard var record = records[id], record.isConnected else { continue }
+            if record.secure != nil, !record.isAuthenticated, !record.failedVerification,
+               activePairing?.peer != id, tickCount - record.sessionTick >= Self.verificationTimeoutTicks {
+                // The key IDs matched, but no sealed hello opened in time.
+                record.failedVerification = true
+                records[id] = record
+            }
             // Paired Macs with a session send heartbeats every 2 s; others
             // (unpaired, mis-paired or incompatible) only keepalive hellos,
             // and a pairing in progress has its own deadline.
@@ -424,6 +462,7 @@ final class SyncCoordinator: ObservableObject {
             guard var secure = record.secure else {
                 // A Mac that still thinks it's paired with this one; nothing
                 // here can read it.
+                if paired[id] == nil { record.sentSealedUnpaired = true }
                 records[id] = record
                 return
             }
@@ -431,13 +470,17 @@ final class SyncCoordinator: ObservableObject {
             do {
                 message = try secure.open(box, v: envelope.v)
             } catch {
-                // Tampered, replayed, or the wrong key.
+                // Tampered, replayed, or the wrong key. Before the channel
+                // is authenticated, the pairing needs attention (on screen
+                // only: anyone can send a frame that doesn't open).
+                if !record.isAuthenticated { records[id]?.failedVerification = true }
                 rejectConnection(id)
                 return
             }
             record.secure = secure
             let firstAuthenticated = !record.isAuthenticated
             record.isAuthenticated = true
+            record.failedVerification = false
             records[id] = record
             if firstAuthenticated { transport.markAuthenticated(id) }
             receiveTrusted(message, from: id, firstAuthenticated: firstAuthenticated)
@@ -558,45 +601,76 @@ final class SyncCoordinator: ObservableObject {
               record.remoteKeyID == SyncCrypto.keyID(for: key) else { return }
         record.secure = SyncSecureChannel(pairingKey: key, localID: localID, remoteID: id,
                                           localNonce: localNonce, remoteNonce: remoteNonce)
+        record.sessionTick = tickCount
         records[id] = record
         sendSealed(.hello(makeHello(for: id)), to: id)
     }
 
     // MARK: - Pairing
 
-    /// Whether the Pair button for `id` should be enabled.
+    /// Whether the Pair (or Pair Again) button for `id` should be enabled.
     func canPair(with id: DeviceID) -> Bool {
         guard isRunning, activePairing == nil, let record = records[id] else { return false }
-        // A paired Mac can only be paired again when the pairing is broken
-        // (no matching key on one side), never while its channel works.
-        if paired[id] != nil && record.secure != nil { return false }
+        // A paired Mac can only be paired again when the pairing needs
+        // attention, never while its channel works.
+        if paired[id] != nil && pairingProblem(record) == nil { return false }
         return record.isConnected && record.helloReceived && record.canPair
             && !record.isIncompatible && !record.isAuthenticated
     }
 
-    /// Starts pairing with a nearby Mac. Its user gets a prompt; once they
-    /// accept, both Macs show a code to compare.
+    /// Starts pairing with a nearby Mac (Pair), or again with a paired one
+    /// whose pairing needs attention (Pair Again). A Mac that isn't paired
+    /// with this one prompts its user; once they accept, both Macs show a
+    /// code to compare. A Mac that is paired with this one never prompts: its
+    /// user chooses Pair Again there, and if this Mac's request is already
+    /// waiting there, the codes appear. Choosing Pair Again here while that
+    /// Mac's request waits answers it the same way.
     func pair(with id: DeviceID) {
         guard let localID, canPair(with: id) else { return }
+        // A session on this connection never proved the key (canPair rules
+        // out an authenticated one). It gives way, so the pairing's own
+        // deadline applies instead of the heartbeat timeout.
+        records[id]?.secure = nil
+        if let held = records[id]?.heldPairingRequest {
+            records[id]?.heldPairingRequest = nil
+            if tickCount < held.expiresAtTick {
+                respond(to: id, commitment: held.commitment, startedHere: true)
+                publishPeers()
+                return
+            }
+        }
         let session = SyncPairingSession(role: .initiator, localID: localID, peerID: id)
         activePairing = ActivePairing(peer: id, role: .initiator, peerCommitment: nil, session: session,
                                       deadlineTick: tickCount + Self.pairingTimeoutTicks,
-                                      armedAtTick: tickCount + Self.pairingArmTicks)
-        pairing = SyncPairingState(peer: id, peerName: displayName(id), role: .initiator, phase: .waitingForPeer)
+                                      armedAtTick: tickCount + Self.pairingArmTicks, startedHere: true)
+        pairing = SyncPairingState(peer: id, peerName: displayName(id), role: .initiator, phase: .waitingForPeer,
+                                   isPairAgain: records[id]?.remoteKeyID != nil)
         sendClear(.pairing(.request(commitment: session.commitment)), to: id)
         publishPeers()
     }
 
     /// The user accepted another Mac's request.
     func acceptPairingRequest() {
-        guard let localID, var active = activePairing, active.role == .responder, active.session == nil,
+        guard let active = activePairing, active.role == .responder, active.session == nil,
+              let commitment = active.peerCommitment,
               pairing?.phase == .incomingRequest, pairing?.canRespond == true else { return }
-        let session = SyncPairingSession(role: .responder, localID: localID, peerID: active.peer,
-                                         peerCommitment: active.peerCommitment)
-        active.session = session
-        activePairing = active
-        pairing?.phase = .waitingForPeer
-        sendClear(.pairing(.response(publicKey: session.publicKey, nonce: session.nonce)), to: active.peer)
+        respond(to: active.peer, commitment: commitment, startedHere: false)
+    }
+
+    /// Answers `id`'s request with this Mac's key and nonce.
+    private func respond(to id: DeviceID, commitment: Data, startedHere: Bool) {
+        guard let localID else { return }
+        let session = SyncPairingSession(role: .responder, localID: localID, peerID: id, peerCommitment: commitment)
+        if startedHere {
+            activePairing = ActivePairing(peer: id, role: .responder, peerCommitment: commitment, session: session,
+                                          deadlineTick: tickCount + Self.pairingTimeoutTicks,
+                                          armedAtTick: tickCount + Self.pairingArmTicks, startedHere: true)
+            pairing = SyncPairingState(peer: id, peerName: displayName(id), role: .responder, phase: .waitingForPeer)
+        } else {
+            activePairing?.session = session
+            pairing?.phase = .waitingForPeer
+        }
+        sendClear(.pairing(.response(publicKey: session.publicKey, nonce: session.nonce)), to: id)
     }
 
     /// The user says the code on this Mac matches the one on the other.
@@ -604,8 +678,11 @@ final class SyncCoordinator: ObservableObject {
         guard var active = activePairing, case .comparing(let code)? = pairing?.phase,
               pairing?.canRespond == true, let mac = active.session?.confirmationMAC,
               let key = active.session?.pairingKey else { return }
-        // Never overwrite a pairing this Mac's user didn't choose to replace.
-        if active.role == .responder && (paired[active.peer] != nil || keyStore.key(for: active.peer) != nil) {
+        // Never replace a pairing this Mac's user didn't choose to replace
+        // (requests from paired Macs only go ahead through Pair Again here).
+        // A key left in the store by a pairing that never finished is no
+        // pairing; it's overwritten, and put back if this one fails too.
+        if paired[active.peer] != nil && !active.startedHere {
             failPairing(.verificationFailed, notifyPeer: true)
             return
         }
@@ -634,7 +711,7 @@ final class SyncCoordinator: ObservableObject {
     func cancelPairing() {
         if let active = activePairing {
             sendClear(.pairing(.cancel), to: active.peer)
-            if active.role == .responder { startPairingCooldown() }
+            if active.role == .responder && !active.startedHere { startPairingCooldown() }
         }
         activePairing = nil
         pairing = nil
@@ -657,6 +734,7 @@ final class SyncCoordinator: ObservableObject {
             receivePairingRequest(commitment: commitment, from: id)
             return
         }
+        if case .cancel = step { records[id]?.heldPairingRequest = nil }
         // Anything else belongs to the pairing in progress with this Mac.
         guard var active = activePairing, active.peer == id else { return }
 
@@ -705,21 +783,42 @@ final class SyncCoordinator: ObservableObject {
     }
 
     private func receivePairingRequest(commitment: Data, from id: DeviceID) {
+        guard let localID, commitment.count == SHA256.byteCount else {
+            sendClear(.pairing(.cancel), to: id)
+            return
+        }
+        if let active = activePairing, active.peer == id, active.role == .initiator,
+           active.session?.hasSecret == false {
+            // Both users chose to pair these two Macs at the same moment.
+            // The lower DeviceID's request goes ahead and the other Mac
+            // answers it, as if its user had accepted: they already chose to.
+            // Neither cancels, which would end the other's attempt.
+            if id < localID { respond(to: id, commitment: commitment, startedHere: true) }
+            return
+        }
+        // A Mac already paired with this one gets no prompt: anyone on the
+        // network can claim its ID, so only this Mac's user can start a
+        // re-pair. The request waits for them to choose Pair Again for it.
+        if paired[id] != nil {
+            guard activePairing == nil else {
+                sendClear(.pairing(.cancel), to: id)
+                return
+            }
+            records[id]?.heldPairingRequest = HeldPairingRequest(commitment: commitment,
+                                                                 expiresAtTick: tickCount + Self.pairingTimeoutTicks)
+            return
+        }
         // One at a time, and a quiet spell after this Mac turned one down,
         // so requests from the network can't pile up on the user.
         let promptAllowed = lastPairingPromptTick.map { tickCount - $0 >= Self.pairingPromptIntervalTicks } ?? true
-        // A Mac already paired with this one can't pair again from there:
-        // only this Mac's user can start a re-pair (Pair Again), so nobody
-        // on the network can replace a working pairing by claiming its ID.
-        guard activePairing == nil, promptAllowed, tickCount >= pairingCooldownUntilTick,
-              paired[id] == nil, commitment.count == SHA256.byteCount else {
+        guard activePairing == nil, promptAllowed, tickCount >= pairingCooldownUntilTick else {
             sendClear(.pairing(.cancel), to: id)
             return
         }
         lastPairingPromptTick = tickCount
         activePairing = ActivePairing(peer: id, role: .responder, peerCommitment: commitment, session: nil,
                                       deadlineTick: tickCount + Self.pairingTimeoutTicks,
-                                      armedAtTick: tickCount + Self.pairingArmTicks)
+                                      armedAtTick: tickCount + Self.pairingArmTicks, startedHere: false)
         pairing = SyncPairingState(peer: id, peerName: displayName(id), role: .responder, phase: .incomingRequest)
     }
 
@@ -734,7 +833,12 @@ final class SyncCoordinator: ObservableObject {
         paired[active.peer] = SyncPairedPeer(id: active.peer, name: displayName(active.peer), pairedAt: now())
         savePairings()
         publishPairedIDs()
+        records[active.peer]?.heldPairingRequest = nil
         records[active.peer]?.remoteKeyID = SyncCrypto.keyID(for: key)
+        records[active.peer]?.failedVerification = false
+        // A session under the old key (Pair Again after one that couldn't
+        // verify) gives way to one under the new key.
+        records[active.peer]?.secure = nil
         pairing?.phase = .paired
         establishSession(with: active.peer)
         publishPeers()
@@ -816,6 +920,8 @@ final class SyncCoordinator: ObservableObject {
             record.isAuthenticated = false
             record.countdown = nil
             record.remoteKeyID = nil
+            record.failedVerification = false
+            record.heldPairingRequest = nil
             records[id] = record
         }
         pruneIfGone(id)
@@ -830,6 +936,22 @@ final class SyncCoordinator: ObservableObject {
         return record.isConnected && record.helloReceived && !record.isIncompatible && isTrusted(id)
     }
 
+    /// What's wrong with the pairing with `record`'s Mac, judged from its
+    /// current connection, if anything (see `SyncPairingProblem`). Built from
+    /// what it says in the clear, which anyone could forge for its ID, so
+    /// this feeds the Sync tab and Pair Again and nothing else.
+    private func pairingProblem(_ record: PeerRecord) -> SyncPairingProblem? {
+        guard record.isConnected, record.helloReceived, record.canPair, !record.isIncompatible,
+              !record.isAuthenticated else { return nil }
+        guard paired[record.id] != nil else {
+            return record.remoteKeyID != nil || record.sentSealedUnpaired ? .unfinishedHere : nil
+        }
+        guard let key = pairingKeys[record.id] else { return .missingKey }
+        guard let remoteKeyID = record.remoteKeyID else { return .notPairedThere }
+        guard remoteKeyID == SyncCrypto.keyID(for: key) else { return .keysDontMatch }
+        return record.failedVerification ? .couldNotVerify : nil
+    }
+
     private func status(of record: PeerRecord?, isPaired: Bool) -> SyncPeer.Status {
         guard let record else { return .offline }
         if record.isIncompatible { return .needsUpdate }
@@ -837,7 +959,7 @@ final class SyncCoordinator: ObservableObject {
             guard record.canPair else { return .needsUpdate }
             guard isPaired else { return .online }
             if record.isAuthenticated { return .online }
-            return record.secure == nil ? .needsPairing : .connecting
+            return pairingProblem(record) == nil ? .connecting : .needsPairing
         }
         if isPaired && !record.isAdvertised && !record.isConnected { return .offline }
         return record.wasOnline ? .unreachable : .connecting
@@ -938,7 +1060,8 @@ final class SyncCoordinator: ObservableObject {
                 status: status,
                 countdown: countdown,
                 isPaired: entry != nil,
-                pairedAt: entry?.pairedAt
+                pairedAt: entry?.pairedAt,
+                pairingProblem: record.flatMap(pairingProblem)
             )
         }.sorted {
             let order = $0.name.localizedCaseInsensitiveCompare($1.name)

@@ -68,7 +68,15 @@ struct SyncTab: View {
     private func pairedRow(_ peer: SyncPeer) -> some View {
         HStack(spacing: 8) {
             statusDot(peer.status)
-            Text(peer.name)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(peer.name)
+                if peer.status == .needsPairing {
+                    Text("Needs attention. Choose Pair Again, then compare the codes on both Macs.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
             Spacer()
             Text(pairedStatusText(peer))
                 .monospacedDigit()
@@ -86,6 +94,10 @@ struct SyncTab: View {
             statusDot(peer.status)
             Text(peer.name)
             Spacer()
+            if peer.pairingProblem == .unfinishedHere {
+                Text("Pairing didn't finish")
+                    .foregroundStyle(.secondary)
+            }
             if peer.status == .online {
                 Button("Pair…") { sync.pair(with: peer.id) }
                     .disabled(!sync.canPair(with: peer.id))
@@ -117,8 +129,17 @@ struct SyncTab: View {
         case .connecting: return String(localized: "Connecting…", comment: "Status of another Mac in the Sync settings")
         case .unreachable: return String(localized: "Unreachable", comment: "Status of another Mac in the Sync settings")
         case .needsUpdate: return String(localized: "Needs a glance update", comment: "Status of another Mac in the Sync settings")
-        case .needsPairing: return String(localized: "Not paired on that Mac", comment: "Status of another Mac in the Sync settings")
+        case .needsPairing: return problemText(peer.pairingProblem)
         case .offline: return String(localized: "Not nearby", comment: "Status of another Mac in the Sync settings")
+        }
+    }
+
+    private func problemText(_ problem: SyncPairingProblem?) -> String {
+        switch problem {
+        case .keysDontMatch: return String(localized: "Pairings don't match", comment: "Status of a paired Mac in the Sync settings: both Macs hold a pairing with each other, but not the same one")
+        case .missingKey: return String(localized: "Pairing key missing", comment: "Status of a paired Mac in the Sync settings: this Mac's key for it is gone from the keychain")
+        case .couldNotVerify: return String(localized: "Couldn't verify that Mac", comment: "Status of a paired Mac in the Sync settings: it couldn't prove it holds the pairing")
+        case .notPairedThere, .unfinishedHere, nil: return String(localized: "Not paired on that Mac", comment: "Status of another Mac in the Sync settings")
         }
     }
 
