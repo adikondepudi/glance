@@ -39,6 +39,7 @@ final class BreakManagerTests: XCTestCase {
         "officeHours", "scheduledBreaks", "automations",
         "hasCompletedOnboarding", "customMessages", "movementMessages",
         "idleDetectionEnabled", "idleThresholdSeconds",
+        "calendarPauseEnabled", "calendarLeadMinutes", "calendarExcludedIDs",
     ]
 
     /// Redirects StatsManager's on-disk persistence to a per-run scratch
@@ -90,6 +91,7 @@ final class BreakManagerTests: XCTestCase {
         settings.automations = []
         settings.scheduledBreaks = []
         settings.officeHours = OfficeHoursSchedule() // enabled = false
+        settings.calendarPauseEnabled = false
         settings.hasCompletedOnboarding = true
         // Fixed, known custom message list — movement-break tests assert
         // messages come from (or don't come from) this exact set, so it must
@@ -111,6 +113,8 @@ final class BreakManagerTests: XCTestCase {
         bm.resetForTesting()
         sandbox.restoreAll()
         IdleDetector.idleTimeOverrideForTesting = nil
+        CalendarManager.shared.sourceOverrideForTesting = nil
+        CalendarManager.shared.nowOverrideForTesting = nil
         bm = nil
         settings = nil
         sandbox = nil
@@ -709,5 +713,162 @@ final class BreakManagerTests: XCTestCase {
         let movementEvents = movementEventsRecorded(since: mark)
         XCTAssertEqual(movementEvents.count, 1)
         XCTAssertEqual(movementEvents.first?.moved, false, "verification must use the true elapsed time (40s) including the snooze extension, not the original pre-snooze duration (10s)")
+    }
+
+    // MARK: - calendar-aware breaks
+
+    private var calendarClock = Date(timeIntervalSinceReferenceDate: 800_000_000)
+
+    /// A busy event `start`..`end` minutes after the simulated clock's origin.
+    private func calendarEvent(_ start: Double, _ end: Double, calendarID: String = "") -> CalendarEvent {
+        CalendarEvent(start: calendarClock.addingTimeInterval(start * 60),
+                      end: calendarClock.addingTimeInterval(end * 60),
+                      calendarID: calendarID)
+    }
+
+    private func useCalendar(_ events: [CalendarEvent], enabled: Bool = true, leadMinutes: Int = 5) {
+        settings.calendarPauseEnabled = enabled
+        settings.calendarLeadMinutes = leadMinutes
+        settings.calendarExcludedIDs = []
+        CalendarManager.shared.sourceOverrideForTesting = FakeCalendarSource(events)
+        CalendarManager.shared.nowOverrideForTesting = calendarClock
+    }
+
+    /// Advances the simulated clock one second at a time, ticking whichever
+    /// timer would be running and running the smart-pause check every 5s,
+    /// like the app's own timers do. Real system detectors stay out of it.
+    private func simulate(_ seconds: Int) {
+        for _ in 0..<seconds {
+            calendarClock.addTimeInterval(1)
+            CalendarManager.shared.nowOverrideForTesting = calendarClock
+            if case .onBreak = bm.state { bm.breakTick() } else { bm.tick() }
+            if Int(calendarClock.timeIntervalSinceReferenceDate) % 5 == 0 {
+                bm.checkSmartPauseForTesting()
+            }
+        }
+    }
+
+    func testCalendarEventHoldsBreaksThenResumesWithCooldown() {
+        settings.shortBreakInterval = 20 // 1200s
+        settings.smartPauseCooldown = 120
+        bm.resetForTesting()
+        useCalendar([calendarEvent(10, 40)], leadMinutes: 0)
+
+        simulate(600)
+        XCTAssertEqual(bm.state, .smartPaused(reason: "Calendar Event"))
+        XCTAssertEqual(bm.secondsUntilBreak, 600)
+
+        simulate(1795)
+        XCTAssertEqual(bm.state, .smartPaused(reason: "Calendar Event"), "still in the event")
+
+        simulate(5)
+        XCTAssertEqual(bm.state, .working)
+        XCTAssertEqual(bm.secondsUntilBreak, 600, "resumes with the time that was left")
+    }
+
+    func testBreakDueJustBeforeAnEventStartsEarlyAndFinishesBeforeIt() {
+        settings.shortBreakInterval = 20 // due at 20:00
+        settings.shortBreakDuration = 20
+        bm.resetForTesting()
+        useCalendar([calendarEvent(23, 60)]) // window opens at 18:00
+
+        simulate(5)
+        XCTAssertEqual(bm.secondsUntilBreak, 1075, "brought forward to start when the window opens")
+
+        simulate(1074)
+        XCTAssertEqual(bm.state, .working)
+        simulate(1)
+        XCTAssertEqual(bm.state, .onBreak(isLong: false), "starts at 18:00")
+
+        simulate(20)
+        XCTAssertEqual(bm.state, .working, "over at 18:20, before the 23:00 event")
+
+        simulate(280)
+        XCTAssertEqual(bm.state, .smartPaused(reason: "Calendar Event"))
+    }
+
+    func testBreakThatCantFitBeforeAnEventWaitsUntilItEnds() {
+        settings.shortBreakInterval = 20
+        settings.shortBreakDuration = 600 // 10 minutes; the lead is 5
+        settings.smartPauseCooldown = 300
+        bm.resetForTesting()
+        useCalendar([calendarEvent(23, 40)])
+
+        simulate(1075)
+        XCTAssertEqual(bm.state, .working)
+
+        simulate(5)
+        XCTAssertEqual(bm.state, .smartPaused(reason: "Upcoming Event"), "held from when the window opens")
+        XCTAssertEqual(bm.secondsUntilBreak, 120)
+
+        simulate(300)
+        XCTAssertEqual(bm.state, .smartPaused(reason: "Calendar Event"))
+
+        simulate(1020)
+        XCTAssertEqual(bm.state, .working)
+        XCTAssertEqual(bm.secondsUntilBreak, 300, "the cooldown applies after the event")
+    }
+
+    func testEventStartingBetweenChecksHoldsABreakDueInsideIt() {
+        settings.shortBreakInterval = 20
+        bm.resetForTesting()
+        // Starts at 19:58, between the 19:55 and 20:00 checks.
+        useCalendar([calendarEvent(20 - 2.0 / 60, 50)], leadMinutes: 0)
+
+        simulate(1200)
+        XCTAssertEqual(bm.state, .smartPaused(reason: "Calendar Event"), "the break due at 20:00 is held, not started")
+    }
+
+    func testPostponedBreakIsHeldForAnEventInsteadOfBroughtForward() {
+        settings.shortBreakInterval = 20
+        bm.resetForTesting()
+        useCalendar([calendarEvent(30, 60)]) // window opens at 25:00
+
+        simulate(1100)
+        bm.postponeBreak(seconds: 600) // now due at 28:20, inside the window
+
+        simulate(5)
+        XCTAssertEqual(bm.secondsUntilBreak, 595, "never brought back sooner than the user asked")
+
+        simulate(394)
+        XCTAssertEqual(bm.state, .working)
+        simulate(1)
+        XCTAssertEqual(bm.state, .smartPaused(reason: "Upcoming Event"))
+    }
+
+    func testCalendarOffLeavesBreaksAlone() {
+        settings.shortBreakInterval = 20
+        bm.resetForTesting()
+        useCalendar([calendarEvent(5, 15), calendarEvent(23, 60)], enabled: false)
+
+        simulate(600)
+        XCTAssertEqual(bm.state, .working, "no pause during the event")
+        simulate(600)
+        XCTAssertEqual(bm.state, .onBreak(isLong: false), "not brought forward either")
+    }
+
+    func testExcludedCalendarsDontHoldBreaks() {
+        settings.shortBreakInterval = 20
+        bm.resetForTesting()
+        useCalendar([calendarEvent(5, 15, calendarID: "work")], leadMinutes: 0)
+        settings.calendarExcludedIDs = ["work"]
+
+        simulate(600)
+        XCTAssertEqual(bm.state, .working)
+        XCTAssertEqual(bm.secondsUntilBreak, 600)
+    }
+}
+
+@MainActor
+private final class FakeCalendarSource: CalendarEventSource {
+    var access: CalendarAccess = .granted
+    let allEvents: [CalendarEvent]
+
+    init(_ events: [CalendarEvent]) { allEvents = events }
+
+    func requestAccess() async -> CalendarAccess { access }
+    func calendars() -> [CalendarInfo] { [] }
+    func events(from start: Date, to end: Date) -> [CalendarEvent] {
+        allEvents.filter { $0.end > start && $0.start < end }
     }
 }

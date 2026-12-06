@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 
 struct SmartPauseTab: View {
     @EnvironmentObject var settings: AppSettings
+    @ObservedObject private var calendarManager = CalendarManager.shared
 
     var body: some View {
         Form {
@@ -32,6 +33,8 @@ struct SmartPauseTab: View {
                     .help("Pauses breaks when screenshot tools like CleanShot X or Shottr are active")
                 Toggle("Fullscreen Gaming", isOn: $settings.detectFullscreenGaming)
             }
+
+            calendarSection
 
             Section("Deep Focus Apps") {
                 Text("Breaks are paused when these apps are active.")
@@ -101,6 +104,123 @@ struct SmartPauseTab: View {
             }
         }
         .formStyle(.grouped)
+        .onAppear(perform: refreshCalendarAccess)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refreshCalendarAccess()
+        }
+    }
+
+    // MARK: - Calendar
+
+    private var calendarSection: some View {
+        Section("Calendar") {
+            Toggle("Pause During Calendar Events", isOn: Binding(
+                get: { settings.calendarPauseEnabled },
+                set: { isOn in
+                    settings.calendarPauseEnabled = isOn
+                    if isOn {
+                        Task { await calendarManager.requestAccessIfNeeded() }
+                    }
+                }
+            ))
+
+            Text("Holds breaks while an event marks you as busy. Free, all-day, and declined events don't count.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            if settings.calendarPauseEnabled {
+                switch calendarManager.access {
+                case .granted:
+                    Picker("Start breaks early before events", selection: $settings.calendarLeadMinutes) {
+                        Text("Off").tag(0)
+                        Text("2 minutes").tag(2)
+                        Text("5 minutes").tag(5)
+                        Text("10 minutes").tag(10)
+                        Text("15 minutes").tag(15)
+                    }
+
+                    if settings.calendarLeadMinutes > 0 {
+                        Text("A break due this close to an event starts early so it's over in time. If it can't finish before the event, it waits until the event ends.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    DisclosureGroup {
+                        ForEach(calendarManager.calendars) { calendar in
+                            Toggle(isOn: calendarIncluded(calendar.id)) {
+                                HStack(spacing: 6) {
+                                    Circle()
+                                        .fill(Color(nsColor: calendar.color))
+                                        .frame(width: 8, height: 8)
+                                    Text(calendar.title)
+                                    if !calendar.account.isEmpty {
+                                        Text(calendar.account)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack {
+                            Text("Calendars")
+                            Spacer()
+                            Text(includedCalendarsSummary)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                case .denied:
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                        Text("Glance doesn't have access to your calendars. Allow it in System Settings → Privacy & Security → Calendars.")
+                        Spacer()
+                        Button("Open System Settings…") {
+                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars") {
+                                NSWorkspace.shared.open(url)
+                            }
+                        }
+                    }
+                    .font(.caption)
+
+                case .notDetermined:
+                    HStack {
+                        Text("Glance needs access to your calendars.")
+                        Spacer()
+                        Button("Allow Access…") {
+                            Task { await calendarManager.requestAccessIfNeeded() }
+                        }
+                    }
+                }
+
+                Text("Glance only reads when events start and end and whether they mark you as busy. Event data never leaves your Mac.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var includedCalendarsSummary: String {
+        let excluded = Set(settings.calendarExcludedIDs)
+        let total = calendarManager.calendars.count
+        let included = calendarManager.calendars.filter { !excluded.contains($0.id) }.count
+        return included == total ? "All" : "\(included) of \(total)"
+    }
+
+    private func calendarIncluded(_ id: String) -> Binding<Bool> {
+        Binding(
+            get: { !settings.calendarExcludedIDs.contains(id) },
+            set: { isIncluded in
+                var excluded = settings.calendarExcludedIDs.filter { $0 != id }
+                if !isIncluded { excluded.append(id) }
+                settings.calendarExcludedIDs = excluded
+            }
+        )
+    }
+
+    private func refreshCalendarAccess() {
+        guard settings.calendarPauseEnabled else { return }
+        calendarManager.refreshAccess()
     }
 
     private func pickApp() {

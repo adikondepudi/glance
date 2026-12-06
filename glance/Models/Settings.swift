@@ -189,6 +189,19 @@ class AppSettings: ObservableObject {
     @AppStorage("detectFullscreenGaming") var detectFullscreenGaming: Bool = true
     @AppStorage("smartPauseCooldown") var smartPauseCooldown: Int = 120 // seconds
 
+    // MARK: Calendar-Aware Breaks
+    @AppStorage("calendarPauseEnabled") var calendarPauseEnabled: Bool = false
+    /// Breaks that would come due this close to a busy event start early instead. 0 = off.
+    @AppStorage("calendarLeadMinutes") var calendarLeadMinutes: Int = 5
+    /// Calendars the user turned off; every other calendar counts, including new ones.
+    var calendarExcludedIDs: [String] {
+        get { UserDefaults.standard.stringArray(forKey: "calendarExcludedIDs") ?? [] }
+        set {
+            UserDefaults.standard.set(newValue, forKey: "calendarExcludedIDs")
+            objectWillChange.send()
+        }
+    }
+
     // MARK: Idle Detection
     @AppStorage("idleDetectionEnabled") var idleDetectionEnabled: Bool = true
     @AppStorage("idleThresholdSeconds") var idleThresholdSeconds: Int = 120

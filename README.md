@@ -26,7 +26,7 @@ Glance runs as a menu bar app — look for the icon in the top-right of your scr
 
 **Breaks** — Configurable short breaks (default: every 20 min) and optional long breaks after every N short breaks. Full-screen overlay covers all monitors with a calming background. Pre-break notification gives you a heads-up with options to postpone, skip, or start early.
 
-**Smart Pause** — Automatically pauses when your camera is in use (meetings, video calls), during video playback, screen recording, fullscreen gaming, and any apps you specify. Configurable cooldown after activities end.
+**Smart Pause** — Automatically pauses when your camera is in use (meetings, video calls), during video playback, screen recording, fullscreen gaming, and any apps you specify. Optionally holds breaks during busy calendar events (starting one early rather than right before a meeting). Configurable cooldown after activities end.
 
 **Schedule** — Set active days and hours so you're only reminded during work time. Idle detection resets the timer when you step away, close your laptop lid, or lock your screen.
 
@@ -99,6 +99,7 @@ Glance may ask for:
 - **Accessibility** — Idle detection and global keyboard shortcuts
 - **Notifications** — Wellness reminders (blink, posture)
 - **Automation** — Running AppleScripts (only if you use automations)
+- **Calendars** — Calendar-aware breaks (only if you turn them on; Glance reads just event times and availability, on your Mac)
 
 The app checks whether your camera is in use to detect meetings, but does not access the camera feed itself.
 
