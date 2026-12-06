@@ -1567,5 +1567,4 @@ extension Notification.Name {
     static let showPostureReminder = Notification.Name("showPostureReminder")
     static let showBlinkReminder = Notification.Name("showBlinkReminder")
     static let dismissPopover = Notification.Name("dismissPopover")
-    /// A smart-pause detector saw a change worth checking right away.
 }
