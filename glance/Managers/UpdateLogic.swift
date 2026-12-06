@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 // Pure decisions behind self-updating, kept free of networking, disk images and
 // the filesystem so they can be unit tested. UpdateInstaller does the side
@@ -224,6 +225,134 @@ enum UpdateSignature {
             requirement += " and identifier \"\(identifier)\""
         }
         return requirement
+    }
+
+    /// Whether a failed signature check with revocation checking means a
+    /// certificate or notarization was revoked — as opposed to the revocation
+    /// service being unreachable, which shouldn't block every update offline.
+    static func isRevocation(_ status: OSStatus) -> Bool {
+        [errSecCertificateRevoked, errSecCSRevokedNotarization, revokedCertificateLegacyStatus].contains(status)
+    }
+
+    /// CSSMERR_TP_CERT_REVOKED, which code signing still reports for a revoked
+    /// certificate.
+    static let revokedCertificateLegacyStatus: OSStatus = -2_147_409_652
+}
+
+// MARK: - Failed installs
+
+/// A version whose install failed, remembered across launches so it isn't
+/// retried on its own at every launch or check.
+struct FailedUpdate: Codable, Equatable {
+    let version: String
+    let retryAfter: Date
+}
+
+enum UpdateRetryPolicy {
+    /// How long a version that failed to verify or install waits before
+    /// Glance tries it again on its own.
+    static let retryDelay: TimeInterval = 3 * 24 * 60 * 60
+
+    /// What to remember after `version` failed: nothing for a download that
+    /// didn't finish (the next check tries again); for a failed check or
+    /// install, wait `retryDelay`.
+    static func memory(after failure: UpdateFailure, of version: SemanticVersion, now: Date) -> FailedUpdate? {
+        switch failure {
+        case .download: return nil
+        case .verification, .install: return FailedUpdate(version: version.description, retryAfter: now + retryDelay)
+        }
+    }
+
+    /// A version that was installed but didn't start is never tried again on
+    /// its own: only a newer release, or the user clicking Update, retries.
+    static func memoryAfterFailedLaunch(of version: SemanticVersion) -> FailedUpdate {
+        FailedUpdate(version: version.description, retryAfter: .distantFuture)
+    }
+
+    /// Whether Glance may download and install `version` without being asked.
+    static func mayInstallAutomatically(_ version: SemanticVersion, after failed: FailedUpdate?, now: Date) -> Bool {
+        guard let failed, SemanticVersion(failed.version) == version else { return true }
+        return now >= failed.retryAfter
+    }
+}
+
+// MARK: - Launch after an update
+
+/// Written by the copy that swaps an update in, read by the copies launched
+/// after it, until the new version confirms it started (or the previous one
+/// is put back).
+struct PendingUpdateLaunch: Codable, Equatable {
+    /// The version swapped in, and the one it replaced.
+    let version: String
+    let previousVersion: String
+    /// Where the app lives, and the hidden copy of the previous version next to it.
+    let appPath: String
+    let previousAppPath: String
+    /// A private temporary directory holding the launch handshake files (see
+    /// `UpdateInstaller.confirmLaunch`).
+    let handshakePath: String
+}
+
+/// What this copy of Glance is, given a pending update launch.
+enum UpdateLaunchRole: Equatable {
+    /// Nothing pending.
+    case none
+    /// The new version: confirm once it has run for a little while.
+    case newVersion
+    /// The previous version, opened from its hidden copy because the new one
+    /// didn't confirm: put itself back in place and relaunch from there.
+    case restoringPrevious
+    /// The previous version, back in place: the update failed.
+    case restoredPrevious
+    /// The record doesn't describe this copy (moved, replaced by hand): forget it.
+    case stale
+
+    static func evaluate(_ pending: PendingUpdateLaunch?, version: SemanticVersion, bundlePath: String,
+                         restoreRequested: Bool) -> UpdateLaunchRole {
+        guard let pending else { return .none }
+        let path = URL(fileURLWithPath: bundlePath).standardizedFileURL.path
+        let appPath = URL(fileURLWithPath: pending.appPath).standardizedFileURL.path
+        let previousAppPath = URL(fileURLWithPath: pending.previousAppPath).standardizedFileURL.path
+        let isNew = SemanticVersion(pending.version) == version
+        let isPrevious = SemanticVersion(pending.previousVersion) == version
+        if restoreRequested && isPrevious && path == previousAppPath { return .restoringPrevious }
+        if path == appPath && isNew { return .newVersion }
+        if path == appPath && isPrevious { return .restoredPrevious }
+        return .stale
+    }
+}
+
+/// The updater's records in UserDefaults, as JSON.
+enum UpdateRecords {
+    static let pendingLaunchKey = "updatePendingLaunch"
+    static let failedUpdateKey = "updateFailedVersion"
+
+    static func pendingLaunch(in defaults: UserDefaults) -> PendingUpdateLaunch? {
+        decode(defaults.data(forKey: pendingLaunchKey))
+    }
+
+    static func setPendingLaunch(_ pending: PendingUpdateLaunch?, in defaults: UserDefaults) {
+        set(pending, forKey: pendingLaunchKey, in: defaults)
+    }
+
+    static func failedUpdate(in defaults: UserDefaults) -> FailedUpdate? {
+        decode(defaults.data(forKey: failedUpdateKey))
+    }
+
+    static func setFailedUpdate(_ failed: FailedUpdate?, in defaults: UserDefaults) {
+        set(failed, forKey: failedUpdateKey, in: defaults)
+    }
+
+    private static func decode<T: Decodable>(_ data: Data?) -> T? {
+        data.flatMap { try? JSONDecoder().decode(T.self, from: $0) }
+    }
+
+    private static func set<T: Encodable>(_ value: T?, forKey key: String, in defaults: UserDefaults) {
+        if let value, let data = try? JSONEncoder().encode(value) {
+            defaults.set(data, forKey: key)
+        } else {
+            defaults.removeObject(forKey: key)
+        }
     }
 }
 

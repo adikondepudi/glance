@@ -285,6 +285,46 @@
         }
       }
     },
+    "Glance lets you know when an update is available." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Glance sagt dir Bescheid, wenn ein Update verfügbar ist."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Glance te avisa cuando hay una actualización disponible."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Glance vous prévient lorsqu'une mise à jour est disponible."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アップデートが利用可能になると、Glanceがお知らせします。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Glance avisa quando houver uma atualização disponível."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有可用更新时，Glance 会通知你。"
+          }
+        }
+      }
+    },
     "Install Now" : {
       "comment" : "Button: install a downloaded update and relaunch",
       "localizations" : {
