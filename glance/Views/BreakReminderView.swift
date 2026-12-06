@@ -6,13 +6,59 @@ struct BreakReminderView: View {
     @State private var appear = false
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            mainRow
+            if breakManager.isLongBreakDue && breakManager.canMakeBreaksQuick {
+                Divider()
+                longBreakRow
+            }
+        }
+        .padding(16)
+        .frame(width: 480)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+        .shadow(color: .black.opacity(0.15), radius: 12, y: 4)
+        .opacity(appear ? 1 : 0)
+        .offset(y: appear ? 0 : -8)
+        .onAppear {
+            withAnimation(.easeOut(duration: 0.3)) {
+                appear = true
+            }
+        }
+    }
+
+    /// Offered when the upcoming break is a long one. After the choice the
+    /// row stays (with a confirmation) so the floating window doesn't resize.
+    private var longBreakRow: some View {
+        HStack(spacing: 8) {
+            if breakManager.nextBreakDowngraded {
+                Label("Got it — a quick \(Self.durationText(breakManager.shortBreakSecondsForCurrentMode)) break this time.", systemImage: "checkmark")
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("This one's a \(Self.durationText(breakManager.longBreakSecondsForCurrentMode)) break. Can't step away right now?")
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 4)
+                Button("Make it quick") {
+                    breakManager.makeNextBreakQuick()
+                }
+                .controlSize(.small)
+            }
+        }
+        .font(.caption)
+    }
+
+    static func durationText(_ seconds: Int) -> String {
+        seconds >= 60 && seconds % 60 == 0 ? "\(seconds / 60)-min" : "\(seconds)-sec"
+    }
+
+    private var mainRow: some View {
         HStack(spacing: 12) {
             Image(systemName: "eye")
                 .font(.title3)
                 .foregroundStyle(.secondary)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("Break in \(breakManager.formattedTimeUntilBreak)")
+                Text("\(breakManager.nextBreakIsLong ? "Long break" : "Break") in \(breakManager.formattedTimeUntilBreak)")
                     .font(.headline)
                 Text(breakManager.currentMessage)
                     .font(.subheadline)
@@ -61,18 +107,6 @@ struct BreakReminderView: View {
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
-        }
-        .padding(16)
-        .frame(width: 480)
-        .fixedSize(horizontal: false, vertical: true)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
-        .shadow(color: .black.opacity(0.15), radius: 12, y: 4)
-        .opacity(appear ? 1 : 0)
-        .offset(y: appear ? 0 : -8)
-        .onAppear {
-            withAnimation(.easeOut(duration: 0.3)) {
-                appear = true
-            }
         }
     }
 }

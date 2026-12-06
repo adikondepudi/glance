@@ -38,6 +38,7 @@ final class BreakManagerTests: XCTestCase {
         "playSoundLongBreakStart", "playSoundLongBreakEnd",
         "officeHours", "scheduledBreaks", "automations",
         "hasCompletedOnboarding", "customMessages", "movementMessages",
+        "idleDetectionEnabled", "idleThresholdSeconds",
     ]
 
     /// Redirects StatsManager's on-disk persistence to a per-run scratch
@@ -398,6 +399,167 @@ final class BreakManagerTests: XCTestCase {
 
         XCTAssertEqual(observedIsLong, [false, false, false, true, false, false, false, true])
         XCTAssertEqual(bm.pomodoroCycle, 8)
+    }
+
+    // MARK: - long breaks on the user's terms ("Make it quick", time away)
+
+    /// Runs `count` automatic breaks to completion, returning which were long.
+    private func runBreaks(_ count: Int) -> [Bool] {
+        var observed: [Bool] = []
+        for _ in 0..<count {
+            bm.startBreakNow()
+            guard case .onBreak(let isLong) = bm.state else {
+                XCTFail("expected to be on a break")
+                return observed
+            }
+            observed.append(isLong)
+            bm.endBreak(isLong: isLong)
+        }
+        return observed
+    }
+
+    func testMakeNextBreakQuickRunsShortBreakAndRestartsCadence() {
+        settings.longBreakEnabled = true
+        settings.longBreakInterval = 3
+        settings.shortBreakDuration = 20
+        settings.longBreakDuration = 300
+        bm.resetForTesting()
+
+        XCTAssertEqual(runBreaks(3), [false, false, false])
+        XCTAssertTrue(bm.isLongBreakDue)
+        XCTAssertTrue(bm.nextBreakIsLong)
+
+        bm.makeNextBreakQuick()
+        XCTAssertTrue(bm.isLongBreakDue, "the cadence still says long; only this break is downgraded")
+        XCTAssertFalse(bm.nextBreakIsLong)
+
+        bm.startBreakNow()
+        XCTAssertEqual(bm.state, .onBreak(isLong: false))
+        XCTAssertEqual(bm.currentBreakDuration, 20)
+        bm.endBreak(isLong: false)
+
+        XCTAssertEqual(bm.breaksSinceLongBreak, 0, "a declined long break isn't re-offered at the very next break")
+        XCTAssertFalse(bm.nextBreakDowngraded, "the choice applies to one break only")
+        XCTAssertEqual(runBreaks(4), [false, false, false, true])
+    }
+
+    func testMakeNextBreakQuickIsANoOpWhenNoLongBreakIsDue() {
+        settings.longBreakEnabled = true
+        settings.longBreakInterval = 3
+        bm.resetForTesting()
+
+        bm.makeNextBreakQuick()
+        XCTAssertFalse(bm.nextBreakDowngraded)
+    }
+
+    func testMakeNextBreakQuickInPomodoroMode() {
+        settings.timerModeRaw = TimerMode.pomodoro.rawValue
+        settings.pomodoroLongBreakAfter = 2
+        settings.pomodoroShortBreakSeconds = 300
+        settings.pomodoroLongBreakSeconds = 900
+        bm.resetForTesting()
+
+        XCTAssertEqual(runBreaks(1), [false])
+        bm.makeNextBreakQuick()
+        bm.startBreakNow()
+        XCTAssertEqual(bm.state, .onBreak(isLong: false))
+        XCTAssertEqual(bm.currentBreakDuration, 300)
+        bm.endBreak(isLong: false)
+
+        XCTAssertEqual(runBreaks(2), [false, true], "pomodoro cycles keep counting, so the next long break lands on its usual cycle")
+    }
+
+    func testMakeCurrentBreakQuickTrimsLongBreakToShortLength() {
+        settings.longBreakEnabled = true
+        settings.longBreakInterval = 3
+        settings.shortBreakDuration = 20
+        settings.longBreakDuration = 300
+        bm.resetForTesting()
+
+        bm.startLongBreakNow()
+        for _ in 0..<5 { bm.breakTick() }
+        XCTAssertTrue(bm.canMakeCurrentBreakQuick)
+
+        bm.makeCurrentBreakQuick()
+        XCTAssertEqual(bm.state, .onBreak(isLong: true), "stays a long break so long-break-end hooks still pair with long-break-start")
+        XCTAssertEqual(bm.currentBreakDuration, 20)
+        XCTAssertFalse(bm.canMakeCurrentBreakQuick, "can only be shortened once")
+
+        for _ in 0..<15 { bm.breakTick() }
+        XCTAssertEqual(bm.state, .working)
+        XCTAssertEqual(bm.breaksSinceLongBreak, 0)
+    }
+
+    func testMakeCurrentBreakQuickPastShortLengthEndsTheBreakNow() {
+        settings.longBreakEnabled = true
+        settings.shortBreakDuration = 20
+        settings.longBreakDuration = 300
+        bm.resetForTesting()
+
+        bm.startLongBreakNow()
+        for _ in 0..<25 { bm.breakTick() }
+        bm.makeCurrentBreakQuick()
+        XCTAssertEqual(bm.state, .working)
+    }
+
+    func testMakeItQuickIsUnavailableInHardcore() {
+        settings.longBreakEnabled = true
+        settings.longBreakInterval = 2
+        settings.shortBreakDuration = 20
+        settings.longBreakDuration = 300
+        settings.skipDifficultyRaw = SkipDifficulty.hardcore.rawValue
+        bm.resetForTesting()
+
+        _ = runBreaks(2)
+        bm.makeNextBreakQuick()
+        XCTAssertFalse(bm.nextBreakDowngraded)
+
+        bm.startBreakNow()
+        XCTAssertEqual(bm.state, .onBreak(isLong: true))
+        XCTAssertFalse(bm.canMakeCurrentBreakQuick)
+        bm.makeCurrentBreakQuick()
+        XCTAssertEqual(bm.currentBreakDuration, 300)
+    }
+
+    func testTimeAwayAtLeastALongBreakCountsAsOne() {
+        settings.longBreakEnabled = true
+        settings.longBreakInterval = 3
+        settings.longBreakDuration = 300
+        settings.idleDetectionEnabled = true
+        settings.idleThresholdSeconds = 60
+        bm.resetForTesting()
+
+        _ = runBreaks(3)
+        XCTAssertTrue(bm.isLongBreakDue)
+
+        IdleDetector.idleTimeOverrideForTesting = 400 // away since 400 s ago
+        bm.checkIdleForTesting()
+        XCTAssertEqual(bm.state, .idle)
+
+        IdleDetector.idleTimeOverrideForTesting = 0 // back at the keyboard
+        bm.checkIdleForTesting()
+        XCTAssertEqual(bm.state, .working)
+        XCTAssertFalse(bm.isLongBreakDue, "coming back from lunch shouldn't leave a long break owed")
+        XCTAssertEqual(bm.breaksSinceLongBreak, 0)
+    }
+
+    func testShortTimeAwayKeepsLongBreakDue() {
+        settings.longBreakEnabled = true
+        settings.longBreakInterval = 3
+        settings.longBreakDuration = 300
+        settings.idleDetectionEnabled = true
+        settings.idleThresholdSeconds = 60
+        bm.resetForTesting()
+
+        _ = runBreaks(3)
+        IdleDetector.idleTimeOverrideForTesting = 90
+        bm.checkIdleForTesting()
+        XCTAssertEqual(bm.state, .idle)
+        IdleDetector.idleTimeOverrideForTesting = 0
+        bm.checkIdleForTesting()
+
+        XCTAssertEqual(bm.state, .working)
+        XCTAssertTrue(bm.isLongBreakDue)
     }
 
     // MARK: - manual break start doesn't stack a second break

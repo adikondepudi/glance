@@ -87,6 +87,11 @@ struct BreakOverlayView: View {
                             }
                         } else if showSkipButton {
                             HStack(spacing: 12) {
+                                if breakManager.canMakeCurrentBreakQuick {
+                                    overlayButton("Make it quick") {
+                                        breakManager.makeCurrentBreakQuick()
+                                    }
+                                }
                                 if breakManager.canPostpone {
                                     overlayButton("+1m") {
                                         breakManager.snoozeBreak(extraSeconds: 60)

@@ -86,6 +86,10 @@ struct BreaksTab: View {
                             Text("15 minutes").tag(900)
                         }
 
+                        Text("Busy when one comes up? Choose \"Make it quick\" for a short break instead. Stepping away for at least this long — lunch, a meeting, a walk — counts as your long break.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+
                         Toggle("Make long breaks movement breaks", isOn: $settings.movementBreaksEnabled)
 
                         Text("Long breaks will prompt you to stand, walk, or stretch, on the schedule set above. Glance verifies you actually stepped away using input idle time — no camera, no tracking, all on-device.")

@@ -31,6 +31,13 @@ class BreakManager: ObservableObject {
     @Published var breaksSkippedCount: Int = 0
     @Published var postponeCountToday: Int = 0
     @Published var pomodoroCycle: Int = 0
+    /// Breaks finished since the last long one (interval mode). Drives the
+    /// long-break cadence; reset by a long break, by shortening one with
+    /// "Make it quick", or by time away at least as long as a long break.
+    @Published private(set) var breaksSinceLongBreak: Int = 0
+    /// The user chose "Make it quick" for the upcoming long break, so it runs
+    /// as a short one. Cleared whenever a fresh countdown starts.
+    @Published private(set) var nextBreakDowngraded = false
 
     private let settings = AppSettings.shared
     private let smartPause = SmartPauseManager.shared
@@ -61,6 +68,11 @@ class BreakManager: ObservableObject {
     // Guards showPreBreakReminder() so it fires once per approach to a break
     // rather than on every tick while secondsUntilBreak <= the lead time.
     private var reminderShownForCurrentCountdown = false
+    /// The running break replaces a long break the user made quick from the
+    /// heads-up; ending it restarts the long-break cadence.
+    private var currentBreakIsDowngraded = false
+    /// When the current stretch away from the Mac (idle or sleep) began.
+    private var awayStartedAt: Date?
 
     private init() {
         // Snapshot current settings so we can detect changes
@@ -95,6 +107,8 @@ class BreakManager: ObservableObject {
     private func restoreStatsFromDisk() {
         let today = stats.todayStats
         shortBreakCount = today.breaksCompleted
+        // Same position in the cadence the old count-based formula implied.
+        breaksSinceLongBreak = shortBreakCount % (settings.longBreakInterval + 1)
         totalScreenTime = TimeInterval(today.screenTimeMinutes * 60)
     }
 
@@ -143,6 +157,7 @@ class BreakManager: ObservableObject {
             secondsUntilBreak = settings.shortBreakInterval * 60
         }
         reminderShownForCurrentCountdown = false
+        nextBreakDowngraded = false
 
         sessionStartDate = Date()
         state = .working
@@ -261,16 +276,17 @@ class BreakManager: ObservableObject {
         }
         typingDelayRetries = 0
 
-        // Determine if long break
-        let isLong: Bool
-        if settings.timerMode == .pomodoro {
-            isLong = (pomodoroCycle + 1) % settings.pomodoroLongBreakAfter == 0
-        } else {
-            isLong = settings.longBreakEnabled && (shortBreakCount + 1) % (settings.longBreakInterval + 1) == 0
-        }
+        startNextAutomaticBreak()
+    }
 
+    /// Starts the break the cadence calls for — long or short, honoring a
+    /// "Make it quick" choice from the heads-up.
+    private func startNextAutomaticBreak() {
+        let isLong = nextBreakIsLong
+        let downgraded = isLongBreakDue && !isLong
         currentMessage = randomMessage(isLong: isLong)
         startBreak(isLong: isLong)
+        currentBreakIsDowngraded = downgraded
     }
 
     func startBreak(isLong: Bool, durationOverride: Int? = nil) {
@@ -284,6 +300,7 @@ class BreakManager: ObservableObject {
         }
         currentBreakDuration = duration
         secondsIntoBreak = 0
+        currentBreakIsDowngraded = false
         isMovementBreak = isLong && settings.movementBreaksEnabled
         state = .onBreak(isLong: isLong)
 
@@ -362,6 +379,12 @@ class BreakManager: ObservableObject {
 
         shortBreakCount += 1
         secondsSinceLastBreak = 0
+        if isLong || currentBreakIsDowngraded {
+            breaksSinceLongBreak = 0
+        } else {
+            breaksSinceLongBreak += 1
+        }
+        currentBreakIsDowngraded = false
 
         // Pomodoro cycle tracking
         if settings.timerMode == .pomodoro {
@@ -438,15 +461,63 @@ class BreakManager: ObservableObject {
         workTimer?.invalidate()
         reminderDismissTimer?.invalidate()
         NotificationCenter.default.post(name: .dismissBreakReminder, object: nil)
+        startNextAutomaticBreak()
+    }
 
-        let isLong: Bool
+    // MARK: - Long breaks on the user's terms
+
+    /// Whether the cadence says the next automatic break is a long one,
+    /// before any "Make it quick" choice.
+    var isLongBreakDue: Bool {
         if settings.timerMode == .pomodoro {
-            isLong = (pomodoroCycle + 1) % settings.pomodoroLongBreakAfter == 0
-        } else {
-            isLong = settings.longBreakEnabled && (shortBreakCount + 1) % (settings.longBreakInterval + 1) == 0
+            return (pomodoroCycle + 1) % settings.pomodoroLongBreakAfter == 0
         }
-        currentMessage = randomMessage(isLong: isLong)
-        startBreak(isLong: isLong)
+        return settings.longBreakEnabled && breaksSinceLongBreak >= settings.longBreakInterval
+    }
+
+    /// Whether the next automatic break will actually run long.
+    var nextBreakIsLong: Bool {
+        isLongBreakDue && !nextBreakDowngraded
+    }
+
+    /// Hardcore means no way out of a break, including shortening one.
+    var canMakeBreaksQuick: Bool {
+        settings.skipDifficulty != .hardcore
+    }
+
+    var shortBreakSecondsForCurrentMode: Int {
+        settings.timerMode == .pomodoro ? settings.pomodoroShortBreakSeconds : settings.shortBreakDuration
+    }
+
+    var longBreakSecondsForCurrentMode: Int {
+        settings.timerMode == .pomodoro ? settings.pomodoroLongBreakSeconds : settings.longBreakDuration
+    }
+
+    /// "Make it quick" on the heads-up: the upcoming long break runs as a
+    /// short one. It isn't re-offered at the next break — the cadence starts
+    /// over as if it had been taken.
+    func makeNextBreakQuick() {
+        guard canMakeBreaksQuick, isLongBreakDue else { return }
+        guard state == .working || state == .reminding else { return }
+        nextBreakDowngraded = true
+    }
+
+    /// Whether the running break is a long one that can still be shortened.
+    var canMakeCurrentBreakQuick: Bool {
+        guard canMakeBreaksQuick, case .onBreak(isLong: true) = state else { return false }
+        return currentBreakDuration > shortBreakSecondsForCurrentMode
+    }
+
+    /// "Make it quick" during a long break: trims it to a short break's
+    /// length. It stays a long break otherwise, so long-break-end sounds and
+    /// automations still pair with the long-break-start ones that already ran.
+    func makeCurrentBreakQuick() {
+        guard canMakeCurrentBreakQuick, case .onBreak(let isLong) = state else { return }
+        isMovementBreak = false
+        currentBreakDuration = shortBreakSecondsForCurrentMode
+        if secondsIntoBreak >= currentBreakDuration {
+            endBreak(isLong: isLong)
+        }
     }
 
     func startLongBreakNow() {
@@ -590,14 +661,28 @@ class BreakManager: ObservableObject {
                 previousIdleDuration = 0
                 workTimer?.invalidate()
                 state = .idle
+                awayStartedAt = Date().addingTimeInterval(-idleTime)
                 stats.recordIdleStarted()
             }
             previousIdleDuration = idleTime
         } else if state == .idle {
             // Returned from idle — silently reset timer
-            stats.recordIdleEnded()
-            resetWorkTimer()
+            returnFromAway()
         }
+    }
+
+    /// Back from idle or sleep. Time away at least as long as a long break
+    /// counts as one, so coming back from lunch doesn't leave a long break
+    /// owed a couple of breaks later.
+    private func returnFromAway() {
+        stats.recordIdleEnded()
+        if let start = awayStartedAt,
+           settings.timerMode == .interval, settings.longBreakEnabled,
+           Date().timeIntervalSince(start) >= TimeInterval(settings.longBreakDuration) {
+            breaksSinceLongBreak = 0
+        }
+        awayStartedAt = nil
+        resetWorkTimer()
     }
 
     // MARK: - System Sleep/Lock Detection
@@ -650,6 +735,7 @@ class BreakManager: ObservableObject {
         NotificationCenter.default.post(name: .dismissBreakReminder, object: nil)
         previousIdleDuration = 0
         state = .idle
+        awayStartedAt = Date()
         stats.recordIdleStarted()
     }
 
@@ -657,8 +743,7 @@ class BreakManager: ObservableObject {
         guard settings.idleDetectionEnabled else { return }
         guard state == .idle else { return }
 
-        stats.recordIdleEnded()
-        resetWorkTimer()
+        returnFromAway()
     }
 
     // MARK: - Scheduled Breaks
@@ -984,6 +1069,9 @@ class BreakManager: ObservableObject {
         postponeCountToday = 0
         pomodoroCycle = 0
         shortBreakCount = 0
+        breaksSinceLongBreak = 0
+        currentBreakIsDowngraded = false
+        awayStartedAt = nil
         secondsSinceLastBreak = 0
         lastTriggeredScheduledBreaks.removeAll()
         lastScheduledBreakCheckMinute = -1
@@ -1003,6 +1091,12 @@ class BreakManager: ObservableObject {
     func breakTick() {
         guard case .onBreak(let isLong) = state else { return }
         breakTimerTick(isLong: isLong)
+    }
+
+    /// Runs one pass of the idle monitor — the same check the real 5-second
+    /// idle timer makes. Pair with `IdleDetector.idleTimeOverrideForTesting`.
+    func checkIdleForTesting() {
+        checkIdle()
     }
 }
 
