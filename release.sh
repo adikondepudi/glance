@@ -4,6 +4,10 @@ set -e
 VERSION=$(grep 'MARKETING_VERSION' project.yml | head -1 | sed 's/.*: *"\(.*\)"/\1/')
 APP_NAME="glance"
 BUNDLE_ID="com.glance.app"
+# The Developer ID team every public release is signed by. Installed copies only
+# install an update signed by their own team, so a release signed by any other
+# team would never reach them.
+RELEASE_TEAM_ID="5U5NHMKB4Q"
 DMG_NAME="Glance-${VERSION}.dmg"
 TAG="v${VERSION}"
 BUILD_DIR="./build"
@@ -203,6 +207,12 @@ if [ -n "$SIGN_IDENTITY" ]; then
     if ! [[ "$TEAM_ID" =~ ^[A-Z0-9]{10}$ ]]; then
         echo "Couldn't read a team identifier from the signed app (got '${TEAM_ID}')."
         exit 1
+    fi
+    if [ "$TEAM_ID" != "$RELEASE_TEAM_ID" ]; then
+        echo "The app is signed by team ${TEAM_ID}, but releases are signed by team ${RELEASE_TEAM_ID}."
+        echo "Installed copies would refuse this update."
+        # A local --no-upload build may use another team (a fork, say).
+        if [ "$NO_UPLOAD" != true ]; then exit 1; fi
     fi
     TEAM_IN_NAME_RE='\(([A-Z0-9]{10})\)$'
     if [[ "$SIGN_IDENTITY" =~ $TEAM_IN_NAME_RE ]] && [ "${BASH_REMATCH[1]}" != "$TEAM_ID" ]; then
