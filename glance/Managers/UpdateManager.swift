@@ -68,6 +68,9 @@ class UpdateManager: ObservableObject {
     /// check this session; nil before one. A staged update installs only if
     /// it's exactly this version.
     private var feedVersion: SemanticVersion?
+    /// A version this Mac can't run, found this session: Update opens its
+    /// release page rather than downloading it again.
+    private var incompatibleVersion: SemanticVersion?
     /// A staged update from before the last quit installs as soon as the
     /// first check after launch confirms it.
     private var installAtLaunch = false
@@ -258,7 +261,7 @@ class UpdateManager: ObservableObject {
     /// update is downloaded and verified. Opens the release page instead if
     /// this copy can't update itself. `onFailure` runs if it fails.
     func updateNow(onFailure: ((UpdateFailure) -> Void)? = nil) {
-        guard canInstallInPlace, latestRelease != nil else {
+        guard canInstallInPlace, let release = latestRelease, release.version != incompatibleVersion else {
             openReleasePage()
             return
         }
@@ -486,16 +489,23 @@ class UpdateManager: ObservableObject {
         stopQuietMomentTimer()
         discardStaged()
         if shouldRemember, let attemptVersion { remember(failure, of: attemptVersion) }
-        if failure == .download && !userInitiated {
+        if failure == .incompatible { incompatibleVersion = attemptVersion }
+        let handler = failureHandler
+        failureHandler = nil
+        switch UpdateRetryPolicy.outcome(of: failure, userInitiated: userInitiated) {
+        case .quiet:
             // Offline, or only an expensive or Low Data network: the next
-            // check tries again, quietly.
+            // check tries again, quietly. A build this Mac can't run waits
+            // for a newer release.
             installState = .idle
-        } else {
+        case .openReleasePage:
+            installState = .idle
+            openReleasePage()
+        case .show:
             failedVersion = attemptVersion
             installState = .failed(failure)
+            handler?(failure)
         }
-        failureHandler?(failure)
-        failureHandler = nil
     }
 
     private func remember(_ failure: UpdateFailure, of version: SemanticVersion) {

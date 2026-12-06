@@ -255,11 +255,34 @@ enum UpdateRetryPolicy {
 
     /// What to remember after `version` failed: nothing for a download that
     /// didn't finish (the next check tries again); for a failed check or
-    /// install, wait `retryDelay`.
+    /// install, wait `retryDelay`; a build this Mac can't run is never tried
+    /// again on its own (a newer release is checked afresh).
     static func memory(after failure: UpdateFailure, of version: SemanticVersion, now: Date) -> FailedUpdate? {
         switch failure {
         case .download: return nil
         case .verification, .install: return FailedUpdate(version: version.description, retryAfter: now + retryDelay)
+        case .incompatible: return FailedUpdate(version: version.description, retryAfter: .distantFuture)
+        }
+    }
+
+    enum FailureOutcome: Equatable {
+        /// Back to idle with nothing shown: a later check (or newer release)
+        /// tries again, if `memory(after:of:now:)` allows.
+        case quiet
+        /// Show the failure, with the release page as the way forward.
+        case show
+        /// Open the release page instead of showing a failure.
+        case openReleasePage
+    }
+
+    /// What the user sees after `failure`: a background download that didn't
+    /// finish or a build this Mac can't run shows nothing; Update on a build
+    /// this Mac can't run opens the release page (which says what it needs).
+    static func outcome(of failure: UpdateFailure, userInitiated: Bool) -> FailureOutcome {
+        switch failure {
+        case .incompatible: return userInitiated ? .openReleasePage : .quiet
+        case .download: return userInitiated ? .show : .quiet
+        case .verification, .install: return .show
         }
     }
 

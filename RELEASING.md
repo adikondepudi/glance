@@ -93,8 +93,10 @@ your release unattended, so know how it behaves:
 - Downloaded updates wait in `~/Library/Caches/com.glance.app`. A copy that
   went missing or got damaged there is downloaded again, not counted as a
   failure.
-- Before swapping, it refuses a build the Mac can't run (macOS version or
-  architecture), as a failed install that's retried after three days.
+- It refuses a build the Mac can't run (macOS version or architecture),
+  right after unpacking and again before swapping. That version is never
+  tried again on that Mac and no failure is shown; clicking Update opens the
+  release page instead. A newer release is tried as usual.
 - The helper stops a copy that hasn't quit after 20 seconds (SIGKILL), opens
   the new version in the background (`open -n -g`), and logs each step
   (`log show --last 1h --predicate 'process == "logger"' | grep glance-update`).

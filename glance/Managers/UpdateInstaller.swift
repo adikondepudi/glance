@@ -8,6 +8,10 @@ enum UpdateFailure: Error, Equatable {
     case download
     case verification
     case install
+    /// This Mac can't run the build (macOS version or architecture). Never
+    /// shown: background installs go quiet, Update opens the release page
+    /// (see `UpdateRetryPolicy.outcome`).
+    case incompatible
 
     var message: String {
         switch self {
@@ -15,7 +19,7 @@ enum UpdateFailure: Error, Equatable {
             return String(localized: "The download didn't finish.", comment: "Why an update failed")
         case .verification:
             return String(localized: "The update couldn't be verified.", comment: "Why an update failed: its code signature or version didn't check out")
-        case .install:
+        case .install, .incompatible:
             return String(localized: "The update couldn't be installed.", comment: "Why an update failed")
         }
     }
@@ -299,7 +303,7 @@ enum UpdateInstaller {
         guard verifyApp(at: staged, teamID: teamID, expectedVersion: expectedVersion, currentVersion: currentVersion,
                         network: .checkRevocation)
         else { throw UpdateFailure.verification }
-        guard canRunOnThisMac(staged) else { throw UpdateFailure.install }
+        guard canRunOnThisMac(staged) else { throw UpdateFailure.incompatible }
         return StagedUpdate(version: expectedVersion, appURL: staged, workDirectory: workDirectory)
     }
 
@@ -406,6 +410,7 @@ enum UpdateInstaller {
     /// Whether the build at `app` can run on this Mac: its
     /// `LSMinimumSystemVersion` isn't newer than this macOS, and its executable
     /// has this Mac's architecture. False if either can't be read.
+    /// `LSMinimumSystemVersionByArchitecture` is ignored: Glance doesn't set it.
     static func canRunOnThisMac(_ app: URL) -> Bool {
         guard let data = try? Data(contentsOf: app.appendingPathComponent("Contents/Info.plist")),
               let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
@@ -474,7 +479,7 @@ enum UpdateInstaller {
             logger.notice("The staged update is missing or damaged; it will be downloaded again")
             throw StagedCopyUnusableError()
         }
-        guard canRun(staged.appURL) else { throw UpdateFailure.install }
+        guard canRun(staged.appURL) else { throw UpdateFailure.incompatible }
         let parent = target.deletingLastPathComponent()
         let incoming = parent.appendingPathComponent(stagedSiblingPrefix + token + ".app", isDirectory: true)
         let previous = parent.appendingPathComponent(backupSiblingPrefix + token + ".app", isDirectory: true)

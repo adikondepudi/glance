@@ -284,6 +284,26 @@ final class UpdateTests: XCTestCase {
         XCTAssertFalse(UpdateInstaller.newVersionWasOpened(pending))
     }
 
+    /// A build this Mac can't run is never retried on its own (a newer release
+    /// is), shows no failure in the background, and on Update opens the
+    /// release page instead.
+    func testABuildThisMacCannotRunIsSkippedQuietly() throws {
+        let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        let memory = try XCTUnwrap(UpdateRetryPolicy.memory(after: .incompatible, of: v("1.3.1"), now: now))
+        XCTAssertEqual(memory, FailedUpdate(version: "1.3.1", retryAfter: .distantFuture))
+        XCTAssertFalse(UpdateRetryPolicy.mayInstallAutomatically(v("1.3.1"), after: memory, now: now + 10 * 365 * 86_400))
+        XCTAssertTrue(UpdateRetryPolicy.mayInstallAutomatically(v("1.3.2"), after: memory, now: now), "a newer release")
+
+        XCTAssertEqual(UpdateRetryPolicy.outcome(of: .incompatible, userInitiated: false), .quiet)
+        XCTAssertEqual(UpdateRetryPolicy.outcome(of: .incompatible, userInitiated: true), .openReleasePage)
+        XCTAssertEqual(UpdateRetryPolicy.outcome(of: .download, userInitiated: false), .quiet)
+        XCTAssertEqual(UpdateRetryPolicy.outcome(of: .download, userInitiated: true), .show)
+        for failure in [UpdateFailure.verification, .install] {
+            XCTAssertEqual(UpdateRetryPolicy.outcome(of: failure, userInitiated: false), .show)
+            XCTAssertEqual(UpdateRetryPolicy.outcome(of: failure, userInitiated: true), .show)
+        }
+    }
+
     /// A failure shown this session gives way to a newer release, and to the
     /// same one once its wait is over (without a relaunch), but only for
     /// background installs.
@@ -737,7 +757,7 @@ final class UpdateTests: XCTestCase {
         let (target, staged) = try makeInstall()
         recordedSiblings = []
         XCTAssertThrowsError(try swapIn(staged, replacing: target, canRun: { _ in false })) { error in
-            XCTAssertEqual(error as? UpdateFailure, .install)
+            XCTAssertEqual(error as? UpdateFailure, .incompatible)
         }
         XCTAssertEqual(marker(target), "old")
         XCTAssertEqual(marker(staged.appURL), "new")
