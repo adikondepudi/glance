@@ -40,6 +40,7 @@ final class BreakManagerTests: XCTestCase {
         "officeHours", "scheduledBreaks", "automations",
         "hasCompletedOnboarding", "customMessages", "movementMessages",
         "idleDetectionEnabled", "idleThresholdSeconds",
+        "focusSyncEnabled", "focusSyncStartShortcut", "focusSyncEndShortcut",
     ]
 
     /// Redirects StatsManager's on-disk persistence to a per-run scratch
@@ -90,6 +91,8 @@ final class BreakManagerTests: XCTestCase {
         settings.playSoundLongBreakStart = false
         settings.playSoundLongBreakEnd = false
         settings.automations = []
+        // Never run the developer's real Focus shortcuts from a test.
+        settings.focusSyncEnabled = false
         settings.scheduledBreaks = []
         settings.officeHours = OfficeHoursSchedule() // enabled = false
         settings.hasCompletedOnboarding = true
@@ -113,6 +116,7 @@ final class BreakManagerTests: XCTestCase {
         bm.resetForTesting()
         sandbox.restoreAll()
         IdleDetector.idleTimeOverrideForTesting = nil
+        FocusBridgeManager.runShortcutOverrideForTesting = nil
         bm = nil
         settings = nil
         sandbox = nil
@@ -197,7 +201,8 @@ final class BreakManagerTests: XCTestCase {
         settings.skipDifficultyRaw = SkipDifficulty.casual.rawValue
         bm.skipBreak()
         XCTAssertEqual(bm.state, .working, "a successful mid-break skip ends the break and returns to working")
-        XCTAssertEqual(bm.shortBreakCount, shortBreakCountBefore + 1, "the skipped break should still count as completed for cadence purposes")
+        XCTAssertEqual(bm.shortBreakCount, shortBreakCountBefore, "a skipped break isn't a break taken")
+        XCTAssertEqual(bm.breaksSinceLongBreak, 1, "the skipped break still advances the long-break cadence")
         // Fixed semantics (was previously dead code): endBreak() no longer
         // unconditionally zeroes breaksSkippedCount out from under a mid-break
         // skip — skipCurrentBreak()'s increment now actually sticks, the same
@@ -231,6 +236,31 @@ final class BreakManagerTests: XCTestCase {
         XCTAssertEqual(bm.breaksSkippedCount, 0, "a break that actually completes (not skipped) should reset the streak")
     }
 
+    /// The day's stats count a mid-break skip once, as a skip. It used to be
+    /// recorded as both skipped and completed (and bump "Breaks taken"), so
+    /// one skipped break read as a 50% completion rate.
+    func testMidBreakSkipIsRecordedAsSkippedNotCompleted() {
+        settings.shortBreakDuration = 20
+        bm.resetForTesting()
+        let today = { StatsManager.shared.todayStats }
+        let completedBefore = today().breaksCompleted
+        let skippedBefore = today().breaksSkipped
+
+        bm.startBreak(isLong: false)
+        bm.breakTick()
+        bm.skipCurrentBreak()
+
+        XCTAssertEqual(bm.state, .working)
+        XCTAssertEqual(today().breaksSkipped, skippedBefore + 1)
+        XCTAssertEqual(today().breaksCompleted, completedBefore, "a skipped break must not also be recorded as completed")
+        XCTAssertEqual(bm.shortBreakCount, 0, "Breaks taken must not count a skip")
+
+        bm.startBreak(isLong: false)
+        for _ in 0..<20 { bm.breakTick() }
+        XCTAssertEqual(today().breaksCompleted, completedBefore + 1, "a break that runs its course is still recorded as completed")
+        XCTAssertEqual(bm.shortBreakCount, 1)
+    }
+
     // MARK: - postpone honors its limits
 
     func testPostponeHonorsMaxPerDayLimit() {
@@ -248,6 +278,37 @@ final class BreakManagerTests: XCTestCase {
         bm.postponeBreak(seconds: 30)
         XCTAssertEqual(bm.postponeCountToday, 2)
         XCTAssertFalse(bm.canPostpone, "should stop allowing postpones once the daily max is reached")
+
+        // The global ⌘⇧1/⌘⇧5 shortcuts call postponeBreak directly, with no
+        // disabled button in front of them — the limit must hold there too.
+        bm.postponeBreak(seconds: 300)
+        XCTAssertEqual(bm.postponeCountToday, 2, "a postpone past the daily max must be refused")
+        XCTAssertEqual(bm.secondsUntilBreak, 30, "a refused postpone must not move the countdown")
+    }
+
+    /// ⌘⇧1/⌘⇧5 work in every state. Mid-break, postponing used to flip the
+    /// state to `.working` while the break timer kept running; when that timer
+    /// reached the break's length it "completed" the break and reset the
+    /// countdown the postpone had just set. From a pause it silently resumed.
+    func testPostponeOnlyAppliesToAnUpcomingBreak() {
+        settings.shortBreakInterval = 10 // 600s
+        settings.shortBreakDuration = 20
+        bm.resetForTesting()
+
+        bm.startBreakNow()
+        for _ in 0..<5 { bm.breakTick() }
+        bm.postponeBreak(seconds: 300)
+        XCTAssertEqual(bm.state, .onBreak(isLong: false), "a running break can't be postponed (snooze extends it instead)")
+        XCTAssertEqual(bm.postponeCountToday, 0, "a refused postpone must not count against the daily limit")
+
+        for _ in 0..<15 { bm.breakTick() }
+        XCTAssertEqual(bm.state, .working)
+        XCTAssertEqual(bm.secondsUntilBreak, 600)
+
+        bm.pauseByUser()
+        bm.postponeBreak(seconds: 60)
+        XCTAssertEqual(bm.state, .paused, "postponing must not silently end a pause")
+        XCTAssertEqual(bm.postponeCountToday, 0)
     }
 
     func testPostponeIsUnlimitedWhenMaxIsZero() {
@@ -325,6 +386,87 @@ final class BreakManagerTests: XCTestCase {
 
         XCTAssertEqual(bm.state, .working)
         XCTAssertEqual(bm.secondsUntilBreak, settings.smartPauseCooldown, "should be floored at the cooldown instead of resuming with almost no time left, same as resumeFromSmartPause()")
+    }
+
+    // MARK: - leaving a pause any other way than Resume
+
+    /// The context menu's "Start Break", ⌘⇧B / ⌘⇧L and the Start Break intent
+    /// all stay available while paused, and the Reset Timer intent can run at
+    /// any time. Each leaves `.paused` without going through `resumeByUser()`,
+    /// so the paused flag must not outlive the paused state — otherwise the
+    /// menu keeps offering a Resume button that no-ops (it requires `.paused`).
+    func testStartingABreakWhilePausedEndsThePause() {
+        settings.shortBreakInterval = 10
+        settings.shortBreakDuration = 20
+        bm.resetForTesting()
+
+        bm.pauseByUser()
+        XCTAssertTrue(bm.isPausedByUser)
+
+        bm.startBreakNow()
+        XCTAssertEqual(bm.state, .onBreak(isLong: false))
+        XCTAssertFalse(bm.isPausedByUser, "starting a break ends the pause")
+
+        for _ in 0..<20 { bm.breakTick() }
+        XCTAssertEqual(bm.state, .working)
+        XCTAssertFalse(bm.isPausedByUser, "after the break we're working, not paused")
+
+        bm.pauseByUser()
+        bm.resetWorkTimer() // Reset Timer intent while paused
+        XCTAssertEqual(bm.state, .working)
+        XCTAssertFalse(bm.isPausedByUser, "a timer reset ends the pause too")
+
+        // Pause/resume still works normally afterward.
+        bm.pauseByUser()
+        XCTAssertTrue(bm.isPausedByUser)
+        bm.resumeByUser()
+        XCTAssertEqual(bm.state, .working)
+        XCTAssertFalse(bm.isPausedByUser)
+    }
+
+    /// ⌘⇧P / the Pause intents work mid-break. The pause takes the overlay
+    /// down, so the break-end Focus signal must go out; it used to be skipped,
+    /// leaving the break Focus on across every synced device.
+    func testPausingMidBreakSendsBreakEndedFocusSignal() {
+        settings.focusSyncEnabled = true
+        settings.focusSyncStartShortcut = "Test Break Started"
+        settings.focusSyncEndShortcut = "Test Break Ended"
+        settings.longBreakEnabled = true
+        settings.movementBreaksEnabled = true
+        var ran: [String] = []
+        FocusBridgeManager.runShortcutOverrideForTesting = { ran.append($0) }
+        bm.resetForTesting()
+
+        bm.startLongBreakNow()
+        XCTAssertEqual(ran, ["Test Break Started"])
+        XCTAssertTrue(bm.isMovementBreak)
+
+        bm.pauseByUser()
+        XCTAssertEqual(bm.state, .paused)
+        XCTAssertEqual(ran, ["Test Break Started", "Test Break Ended"], "pausing mid-break must turn the break Focus back off")
+        XCTAssertFalse(bm.isMovementBreak, "the abandoned break is no longer a movement break")
+
+        bm.resumeByUser()
+        bm.pauseByUser() // pausing while working sends nothing
+        XCTAssertEqual(ran.count, 2)
+    }
+
+    func testResetTimerIntentDoesNotInterruptARunningBreak() async {
+        settings.shortBreakInterval = 10
+        settings.shortBreakDuration = 20
+        bm.resetForTesting()
+
+        bm.startBreakNow()
+        for _ in 0..<5 { bm.breakTick() }
+
+        do {
+            _ = try await ResetTimerIntent().perform()
+            XCTFail("the Reset Timer intent should refuse to run mid-break")
+        } catch {
+            XCTAssertEqual(error as? GlanceIntentError, .notWorking)
+        }
+        XCTAssertEqual(bm.state, .onBreak(isLong: false), "the running break must be left alone")
+        XCTAssertEqual(bm.secondsIntoBreak, 5)
     }
 
     // MARK: - smart pause resume, floored at cooldown

@@ -8,6 +8,7 @@ enum GlanceIntentError: Error, CustomLocalizedStringResourceConvertible {
     case alreadyPaused
     case notPaused
     case cannotSkip
+    case postponeLimitReached
     case outsideSchedule
 
     var localizedStringResource: LocalizedStringResource {
@@ -24,6 +25,8 @@ enum GlanceIntentError: Error, CustomLocalizedStringResourceConvertible {
             "Glance isn't paused."
         case .cannotSkip:
             "Skipping is disabled in your current settings."
+        case .postponeLimitReached:
+            "You've used all of today's postpones."
         case .outsideSchedule:
             "Glance is outside your scheduled hours."
         }

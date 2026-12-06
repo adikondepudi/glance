@@ -32,7 +32,12 @@ class BreakManager: ObservableObject {
     @Published var currentBreakDuration: Int = 0
     @Published var shortBreakCount: Int = 0
     @Published var totalScreenTime: TimeInterval = 0
-    @Published var isPausedByUser: Bool = false
+    /// True while the user has paused breaks. Derived from `state` rather than
+    /// stored, so every way out of `.paused` (Resume, starting a break from the
+    /// context menu / shortcut / Start Break intent, a timer reset) clears it.
+    /// A stored flag used to stay true after those, leaving the menu showing a
+    /// Resume button that did nothing and Smart Pause disabled.
+    var isPausedByUser: Bool { state == .paused }
     @Published var currentMessage: String = ""
     @Published var isMovementBreak: Bool = false
     @Published var secondsSinceLastBreak: Int = 0
@@ -465,7 +470,12 @@ class BreakManager: ObservableObject {
             sound.playBreakSound()
         }
 
-        shortBreakCount += 1
+        // A skip isn't a break taken: `shortBreakCount` is "Breaks taken" and is
+        // restored from the completed count at launch. The long-break cadence
+        // below still advances either way.
+        if !wasSkipped {
+            shortBreakCount += 1
+        }
         secondsSinceLastBreak = 0
         if isLong || currentBreakIsDowngraded {
             breaksSinceLongBreak = 0
@@ -480,8 +490,12 @@ class BreakManager: ObservableObject {
             stats.recordFocusCycleCompleted()
         }
 
-        // Stats
-        stats.recordBreakCompleted(isLong: isLong)
+        // Stats — skipCurrentBreak() already recorded the skip; recording a
+        // completion too would count one break twice and skew the
+        // completed / (completed + skipped) rate.
+        if !wasSkipped {
+            stats.recordBreakCompleted(isLong: isLong)
+        }
         recordMovementVerificationIfNeeded(wasSkipped: wasSkipped)
         isMovementBreak = false
 
@@ -530,7 +544,14 @@ class BreakManager: ObservableObject {
         endBreak(isLong: isLong)
     }
 
+    /// Pushes the upcoming break back. Only an upcoming break can be postponed:
+    /// the global ⌘⇧1/⌘⇧5 shortcuts reach here in any state, and mid-break this
+    /// used to flip to `.working` while the break timer kept running (its
+    /// completion then wiped the postponed countdown), or silently end a pause.
+    /// A running break is extended with `snoozeBreak(extraSeconds:)` instead.
+    /// The daily limit is enforced here too, not just by disabled buttons.
     func postponeBreak(seconds: Int) {
+        guard state == .working || state == .reminding, canPostpone else { return }
         workTimer?.invalidate()
         NotificationCenter.default.post(name: .dismissBreakReminder, object: nil)
         postponeCountToday += 1
@@ -621,10 +642,25 @@ class BreakManager: ObservableObject {
         pauseResumeTimer = nil
         workTimer?.invalidate()
         breakTimer?.invalidate()
-        isPausedByUser = true
+        if case .onBreak(let isLong) = state {
+            abandonBreakForPause(isLong: isLong)
+        }
         state = .paused
         NotificationCenter.default.post(name: .dismissBreakOverlay, object: nil)
         NotificationCenter.default.post(name: .dismissBreakReminder, object: nil)
+    }
+
+    /// Pausing mid-break (⌘⇧P, the Pause intents) takes the overlay down
+    /// without ending the break, so undo what `startBreak` switched on: send
+    /// the break-end automations and Focus signal to pair with the start ones
+    /// that already ran. Otherwise the break Focus stays on across every
+    /// synced device until some later break ends. No end sound — this isn't
+    /// "break over, back to work" — and no completed/skipped stats.
+    private func abandonBreakForPause(isLong: Bool) {
+        automation.runAutomations(for: isLong ? .longBreakEnd : .breakEnd)
+        focusBridge.breakDidEnd()
+        isMovementBreak = false
+        currentBreakIsDowngraded = false
     }
 
     func pauseTemporarily(seconds: Int) {
@@ -656,7 +692,6 @@ class BreakManager: ObservableObject {
         guard state == .paused else { return }
         pauseResumeTimer?.invalidate()
         pauseResumeTimer = nil
-        isPausedByUser = false
         secondsUntilBreak = max(secondsUntilBreak, settings.smartPauseCooldown)
         rearmReminderIfBeyondLeadTime(for: secondsUntilBreak)
         state = .working
@@ -1153,7 +1188,6 @@ class BreakManager: ObservableObject {
 
         typingDelayRetries = 0
         wasSmartPaused = false
-        isPausedByUser = false
         isMovementBreak = false
         breaksSkippedCount = 0
         postponeCountToday = 0
