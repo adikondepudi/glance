@@ -91,4 +91,28 @@ enum CalendarBreakPlanner {
         // its window opening, or its natural due time if that's sooner.
         return now >= min(due, windowStart) ? .holdUntil(next.end) : .proceed
     }
+
+    /// For a break already brought forward (`startEarly`) whose start came
+    /// later than planned — the 1-second timer lands a fraction of a second
+    /// late, or "Delay while typing" held it for a few seconds. It still
+    /// starts as long as it finishes before the event, give or take
+    /// `jitterSeconds`. Otherwise it's held until the event ends, rather than
+    /// covering the screen as the event begins.
+    static func decideLateEarlyStart(
+        events: [CalendarEvent],
+        now: Date,
+        breakDuration: Int,
+        jitterSeconds: Int = 2
+    ) -> Decision {
+        let inProgress = events.filter { $0.start <= now && now < $0.end }
+        if let end = inProgress.map(\.end).max() {
+            return .inEvent(until: end)
+        }
+        guard let next = events.filter({ $0.start > now }).min(by: { $0.start < $1.start }) else {
+            return .proceed
+        }
+        let finish = now.addingTimeInterval(TimeInterval(max(breakDuration, 0)))
+        let latestFinish = next.start.addingTimeInterval(TimeInterval(max(jitterSeconds, 0)))
+        return finish <= latestFinish ? .proceed : .holdUntil(next.end)
+    }
 }

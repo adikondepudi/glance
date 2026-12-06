@@ -928,11 +928,13 @@ class BreakManager: ObservableObject {
         }
 
         let now = calendar.now()
+        let events = calendar.busyEvents()
+        let breakDuration = nextBreakIsLong ? longBreakSecondsForCurrentMode : shortBreakSecondsForCurrentMode
         let decision = CalendarBreakPlanner.decide(
-            events: calendar.busyEvents(),
+            events: events,
             now: now,
             secondsUntilBreak: secondsUntilBreak,
-            breakDuration: nextBreakIsLong ? longBreakSecondsForCurrentMode : shortBreakSecondsForCurrentMode,
+            breakDuration: breakDuration,
             leadSeconds: settings.calendarLeadMinutes * 60,
             notBefore: calendarEarliestEarlyStart,
             allowEarlyStart: !countdownPostponedByUser
@@ -945,12 +947,17 @@ class BreakManager: ObservableObject {
         }
 
         // A break already brought forward to fit before an event starts once
-        // its countdown runs out, even though that's a fraction of a second
-        // (or a typing delay) after the planned start, when re-planning would
-        // find it no longer fits and hold it until after the event. Only the
-        // event having started (above) still holds it.
+        // its countdown runs out, even a fraction of a second after the
+        // planned start, when re-planning from scratch would find it no
+        // longer fits. But if "Delay while typing" held it long enough that
+        // it would now run into the event, it waits until after the event
+        // instead of covering the screen as the event begins.
         if calendarEarlyStart != nil && secondsUntilBreak <= 0 {
-            return nil
+            let late = CalendarBreakPlanner.decideLateEarlyStart(events: events, now: now, breakDuration: breakDuration)
+            guard case .holdUntil(let end) = late else { return nil }
+            calendarEarlyStart = nil
+            calendarHoldUntil = end
+            return String(localized: "Upcoming Event", comment: "Why breaks are paused; shown in the menu bar")
         }
 
         switch decision {

@@ -1478,10 +1478,11 @@ final class BreakManagerTests: XCTestCase {
     }
 
     /// The same early start with "Delay while typing": the retries re-plan a
-    /// few seconds after the planned start and must still start the break.
+    /// few seconds after the planned start and must still start a break
+    /// that still finishes before the event.
     func testBreakBroughtForwardStillStartsAfterATypingDelay() {
         settings.shortBreakInterval = 20
-        settings.shortBreakDuration = 300
+        settings.shortBreakDuration = 240 // leaves a minute before the event
         settings.delayWhileTyping = true
         bm.resetForTesting()
         useCalendar([calendarEvent(23, 60)])
@@ -1494,7 +1495,34 @@ final class BreakManagerTests: XCTestCase {
         calendarClock.addTimeInterval(3)
         CalendarManager.shared.nowOverrideForTesting = calendarClock
         bm.retryDeferredBreakForTesting()
-        XCTAssertEqual(bm.state, .onBreak(isLong: false), "a break already brought forward isn't held for the event")
+        XCTAssertEqual(bm.state, .onBreak(isLong: false), "a break that still fits before the event isn't held")
+    }
+
+    /// When the typing delay pushes a brought-forward break far enough that
+    /// it would run into the event, it waits until after the event rather
+    /// than covering the screen as the event begins.
+    func testBreakBroughtForwardIsHeldWhenATypingDelayPushesItIntoTheEvent() {
+        settings.shortBreakInterval = 20
+        settings.shortBreakDuration = 300 // fills the 18:00-23:00 gap exactly
+        settings.smartPauseCooldown = 120
+        settings.delayWhileTyping = true
+        bm.resetForTesting()
+        useCalendar([calendarEvent(23, 60)])
+        IdleDetector.idleTimeOverrideForTesting = 0.5 // typing
+
+        simulate(1080)
+        XCTAssertEqual(bm.state, .working, "deferred while typing")
+        IdleDetector.idleTimeOverrideForTesting = 10
+        calendarClock.addTimeInterval(3)
+        CalendarManager.shared.nowOverrideForTesting = calendarClock
+        bm.retryDeferredBreakForTesting()
+        XCTAssertEqual(bm.state, .smartPaused(reason: "Upcoming Event"), "would end 3s into the event, so it's held")
+
+        simulate(297) // 23:00
+        XCTAssertEqual(bm.state, .smartPaused(reason: "Calendar Event"))
+        simulate(2220) // the event ends at 60:00
+        XCTAssertEqual(bm.state, .working)
+        XCTAssertEqual(bm.secondsUntilBreak, 120, "the cooldown applies after the event")
     }
 
     /// A finished kept-up break was taken. Pausing on it (⌘⇧P, Pause for N)

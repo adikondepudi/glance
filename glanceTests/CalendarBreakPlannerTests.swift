@@ -179,6 +179,36 @@ final class CalendarBreakPlannerTests: XCTestCase {
         XCTAssertEqual(decide([event(30, 60)], due: minutes(20), allowEarlyStart: false), .proceed)
     }
 
+    // MARK: - A brought-forward break starting late
+
+    private func late(_ events: [CalendarEvent], now: TimeInterval, duration: Int) -> CalendarBreakPlanner.Decision {
+        CalendarBreakPlanner.decideLateEarlyStart(events: events, now: at(now), breakDuration: duration)
+    }
+
+    func testLateEarlyStartThatStillFitsProceeds() {
+        // Planned for 18:00 with 5 minutes free; typing held it until 18:30.
+        XCTAssertEqual(late([event(23, 60)], now: minutes(18.5), duration: 240), .proceed)
+    }
+
+    func testLateEarlyStartWithinTimerJitterProceeds() {
+        // Fills 18:00-23:00 exactly and starts a fraction of a second late.
+        XCTAssertEqual(late([event(23, 60)], now: minutes(18) + 0.4, duration: 300), .proceed)
+        XCTAssertEqual(late([event(23, 60)], now: minutes(18) + 2, duration: 300), .proceed)
+    }
+
+    func testLateEarlyStartThatWouldRunIntoTheEventHolds() {
+        XCTAssertEqual(late([event(23, 60)], now: minutes(18) + 3, duration: 300), .holdUntil(at(minutes(60))))
+        XCTAssertEqual(late([event(23, 60)], now: minutes(18) + 60, duration: 300), .holdUntil(at(minutes(60))))
+    }
+
+    func testLateEarlyStartAfterTheEventBeganIsInEvent() {
+        XCTAssertEqual(late([event(23, 60)], now: minutes(23), duration: 300), .inEvent(until: at(minutes(60))))
+    }
+
+    func testLateEarlyStartWithTheEventGoneProceeds() {
+        XCTAssertEqual(late([], now: minutes(18), duration: 300), .proceed)
+    }
+
     // MARK: - Lead off
 
     func testLeadOffNeverMovesTheBreak() {
