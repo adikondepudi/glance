@@ -20,6 +20,13 @@ class BreakManager: ObservableObject {
 
     @Published var state: BreakState = .working {
         didSet {
+            // Leaving idle any way other than returnFromAway() (a pause, or a
+            // break or timer reset from the menu, a shortcut or an intent)
+            // still closes the idle stretch in the stats log.
+            if oldValue == .idle, state != .idle, awayStartedAt != nil {
+                awayStartedAt = nil
+                stats.recordIdleEnded()
+            }
             // Leaving a break by any route (back to work, pause, reset) ends
             // any wait on a finished one.
             if case .onBreak = state { return }
@@ -181,12 +188,21 @@ class BreakManager: ObservableObject {
 
     // MARK: - Work Timer
 
+    /// A fresh work countdown for the current timer mode, in seconds.
+    private var fullWorkIntervalSeconds: Int {
+        settings.timerMode == .pomodoro ? settings.pomodoroWorkMinutes * 60 : settings.shortBreakInterval * 60
+    }
+
+    /// The countdown to resume with after a manual or Smart Pause: the time
+    /// left when paused, at least the cooldown so a break doesn't fire right
+    /// away, and never more than a fresh interval. Timing changes only restart
+    /// a running countdown, so one shortened while paused applies here.
+    private func countdownAfterPause() -> Int {
+        min(max(secondsUntilBreak, settings.smartPauseCooldown), fullWorkIntervalSeconds)
+    }
+
     func resetWorkTimer() {
-        if settings.timerMode == .pomodoro {
-            secondsUntilBreak = settings.pomodoroWorkMinutes * 60
-        } else {
-            secondsUntilBreak = settings.shortBreakInterval * 60
-        }
+        secondsUntilBreak = fullWorkIntervalSeconds
         reminderShownForCurrentCountdown = false
         nextBreakDowngraded = false
         countdownPostponedByUser = false
@@ -268,12 +284,11 @@ class BreakManager: ObservableObject {
         currentMessage = randomMessage()
         NotificationCenter.default.post(name: .showBreakReminder, object: nil)
 
-        // Under unit tests, skip scheduling the auto-dismiss — tests assert the
-        // .reminding transition synchronously and don't want a real-time timer
-        // flipping state back to .working mid-suite.
-        guard !Self.disableAutomaticTimersForTesting else { return }
-
-        reminderDismissTimer = Timer.scheduledTimer(withTimeInterval: TimeInterval(settings.reminderVisibleDuration), repeats: false) { [weak self] _ in
+        // A heads-up can come back before the previous one's auto-dismiss has
+        // fired (postpone, pause, Smart Pause, a timing change); that stale
+        // timer would close the new heads-up early.
+        reminderDismissTimer?.invalidate()
+        let timer = Timer(timeInterval: TimeInterval(settings.reminderVisibleDuration), repeats: false) { [weak self] _ in
             Task { @MainActor in
                 if self?.state == .reminding {
                     NotificationCenter.default.post(name: .dismissBreakReminder, object: nil)
@@ -281,6 +296,13 @@ class BreakManager: ObservableObject {
                 }
             }
         }
+        // Under unit tests the auto-dismiss is created but never scheduled —
+        // tests assert the .reminding transition synchronously and don't want
+        // a real-time timer flipping state back to .working mid-suite.
+        if !Self.disableAutomaticTimersForTesting {
+            RunLoop.main.add(timer, forMode: .default)
+        }
+        reminderDismissTimer = timer
     }
 
     // MARK: - Break Sequence
@@ -550,7 +572,10 @@ class BreakManager: ObservableObject {
             backToWork()
             return
         }
-        if settings.skipDifficulty == .hardcore { return }
+        // Every skip path honors the difficulty, not just the overlay's button:
+        // Double-Escape calls this directly, and Balanced holds skips for a
+        // break's first 3 seconds.
+        guard canSkip else { return }
         breaksSkippedCount += 1
         stats.recordBreakSkipped()
         endBreak(isLong: isLong, wasSkipped: true)
@@ -676,8 +701,17 @@ class BreakManager: ObservableObject {
     /// the break-end automations and Focus signal to pair with the start ones
     /// that already ran. Otherwise the break Focus stays on across every
     /// synced device until some later break ends. No end sound — this isn't
-    /// "break over, back to work" — and no completed/skipped stats.
+    /// "break over, back to work".
+    ///
+    /// A break paused before its countdown ended wasn't taken, so it's logged
+    /// as skipped: every logged break start then has exactly one outcome (the
+    /// activity chart otherwise shows "on break" until a later break ends).
+    /// Stats only — the skip streak, cadence and Breaks taken are left alone.
+    /// A finished break waiting for Back to work already logged its completion.
     private func abandonBreakForPause(isLong: Bool) {
+        if !isAwaitingBackToWork {
+            stats.recordBreakSkipped()
+        }
         automation.runAutomations(for: isLong ? .longBreakEnd : .breakEnd)
         focusBridge.breakDidEnd()
         isMovementBreak = false
@@ -697,8 +731,9 @@ class BreakManager: ObservableObject {
     }
 
     /// Resumes from a manual pause with the time that was remaining when
-    /// paused, floored at `smartPauseCooldown` — exactly the same "restore,
-    /// don't restart" behavior as `resumeFromSmartPause()`. `secondsUntilBreak`
+    /// paused, floored at `smartPauseCooldown` and capped at a fresh interval
+    /// (`countdownAfterPause()`) — exactly the same "restore, don't restart"
+    /// behavior as `resumeFromSmartPause()`. `secondsUntilBreak`
     /// is left untouched by `pauseByUser()`, so it still holds the countdown
     /// from the moment the user paused.
     ///
@@ -713,7 +748,7 @@ class BreakManager: ObservableObject {
         guard state == .paused else { return }
         pauseResumeTimer?.invalidate()
         pauseResumeTimer = nil
-        secondsUntilBreak = max(secondsUntilBreak, settings.smartPauseCooldown)
+        secondsUntilBreak = countdownAfterPause()
         calendarEarliestEarlyStart = calendar.now().addingTimeInterval(TimeInterval(settings.smartPauseCooldown))
         rearmReminderIfBeyondLeadTime(for: secondsUntilBreak)
         state = .working
@@ -795,7 +830,7 @@ class BreakManager: ObservableObject {
     func resumeFromSmartPause() {
         guard isSmartPaused else { return }
         wasSmartPaused = false
-        secondsUntilBreak = max(secondsUntilBreak, settings.smartPauseCooldown)
+        secondsUntilBreak = countdownAfterPause()
         calendarEarliestEarlyStart = calendar.now().addingTimeInterval(TimeInterval(settings.smartPauseCooldown))
         rearmReminderIfBeyondLeadTime(for: secondsUntilBreak)
         state = .working
@@ -1304,6 +1339,10 @@ class BreakManager: ObservableObject {
         guard case .onBreak(let isLong) = state else { return }
         breakTimerTick(isLong: isLong)
     }
+
+    /// The pending pre-break reminder auto-dismiss (created but never
+    /// scheduled under tests).
+    var reminderDismissTimerForTesting: Timer? { reminderDismissTimer }
 
     /// Runs one pass of the idle monitor — the same check the real 5-second
     /// idle timer makes. Pair with `IdleDetector.idleTimeOverrideForTesting`.

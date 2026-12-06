@@ -39,7 +39,7 @@ final class BreakManagerTests: XCTestCase {
         "playSoundLongBreakStart", "playSoundLongBreakEnd",
         "officeHours", "scheduledBreaks", "automations",
         "hasCompletedOnboarding", "customMessages", "movementMessages",
-        "idleDetectionEnabled", "idleThresholdSeconds",
+        "idleDetectionEnabled", "idleThresholdSeconds", "reminderVisibleDuration",
         "focusSyncEnabled", "focusSyncStartShortcut", "focusSyncEndShortcut",
         "resetWellnessAfterBreak", "blinkReminderEnabled", "blinkReminderInterval",
         "postureReminderEnabled", "postureReminderInterval", "customReminders",
@@ -1254,6 +1254,154 @@ final class BreakManagerTests: XCTestCase {
         simulate(600)
         XCTAssertEqual(bm.state, .working)
         XCTAssertEqual(bm.secondsUntilBreak, 600)
+    }
+
+    // MARK: - Audit round 2
+
+    /// Breaks logged in today's stats since `mark`, limited to the given types
+    /// (StatsManager's real screen-time timer may append unrelated events).
+    private func loggedEvents(since mark: Int, _ types: Set<StatsEventType>) -> [StatsEventType] {
+        StatsManager.shared.todayStats.events.suffix(from: mark).map(\.type).filter(types.contains)
+    }
+
+    private var statsMark: Int { StatsManager.shared.todayStats.events.count }
+
+    /// Double-Escape calls skipCurrentBreak() directly. Balanced hides the
+    /// Skip button for a break's first 3 seconds, and every skip path must
+    /// respect that, not just the button.
+    func testBalancedSkipWaitsThreeSecondsOnEveryPath() {
+        settings.shortBreakDuration = 20
+        settings.skipDifficultyRaw = SkipDifficulty.balanced.rawValue
+        bm.resetForTesting()
+
+        bm.startBreak(isLong: false)
+        bm.skipCurrentBreak()
+        XCTAssertEqual(bm.state, .onBreak(isLong: false), "Balanced can't skip in a break's first 3 seconds")
+        XCTAssertEqual(bm.breaksSkippedCount, 0)
+
+        for _ in 0..<3 { bm.breakTick() }
+        bm.skipCurrentBreak()
+        XCTAssertEqual(bm.state, .working)
+        XCTAssertEqual(bm.breaksSkippedCount, 1)
+    }
+
+    /// Each heads-up arms a one-shot auto-dismiss. When the heads-up comes back
+    /// before the earlier one's timer has fired (here: postponed by a minute
+    /// with a 30s lead time and a 60s visible time), that stale timer must not
+    /// survive to close the new heads-up early.
+    func testReappearingReminderIsNotClosedByTheEarlierOnesTimer() {
+        settings.shortBreakInterval = 10 // 600s
+        settings.showPreBreakReminder = true
+        settings.preBreakReminderSeconds = 30
+        settings.reminderVisibleDuration = 60
+        bm.resetForTesting()
+
+        for _ in 0..<570 { bm.tick() }
+        XCTAssertEqual(bm.state, .reminding)
+        let firstDismiss = bm.reminderDismissTimerForTesting
+        XCTAssertNotNil(firstDismiss)
+
+        bm.postponeBreak(seconds: 60)
+        for _ in 0..<30 { bm.tick() }
+        XCTAssertEqual(bm.state, .reminding, "the heads-up comes back 30s before the postponed break")
+        XCTAssertNotIdentical(bm.reminderDismissTimerForTesting, firstDismiss)
+        XCTAssertEqual(firstDismiss?.isValid, false, "the first heads-up's auto-dismiss must not outlive it")
+        XCTAssertEqual(bm.reminderDismissTimerForTesting?.isValid, true)
+    }
+
+    /// Timing changes only restart a running countdown; while paused they
+    /// wait. Resuming must not bring back a remainder longer than the new
+    /// interval — for a manual pause or a Smart Pause.
+    func testResumeClampsTheRemainderToAShortenedInterval() {
+        settings.shortBreakInterval = 30
+        settings.smartPauseCooldown = 120
+        bm.resetForTesting()
+        for _ in 0..<60 { bm.tick() } // 1740s left
+
+        bm.pauseByUser()
+        settings.shortBreakInterval = 10
+        bm.resumeByUser()
+        XCTAssertEqual(bm.secondsUntilBreak, 600, "resume must not exceed the new 10-minute interval")
+
+        settings.shortBreakInterval = 30
+        bm.resetForTesting()
+        for _ in 0..<60 { bm.tick() }
+        bm.enterSmartPause(reason: "Meeting")
+        settings.shortBreakInterval = 10
+        bm.resumeFromSmartPause()
+        XCTAssertEqual(bm.secondsUntilBreak, 600, "Smart Pause resume must not exceed the new interval either")
+
+        // An unchanged interval still restores the exact remainder.
+        for _ in 0..<100 { bm.tick() }
+        bm.pauseByUser()
+        bm.resumeByUser()
+        XCTAssertEqual(bm.secondsUntilBreak, 500)
+    }
+
+    /// Every idle stretch the stats log opens must be closed, or the activity
+    /// chart shows idle until the next screen-time minute. Pausing or starting
+    /// a break while idle (from the menu or a shortcut before the 5s idle
+    /// check notices the user is back) used to leave it open.
+    func testLeavingIdleByPauseOrBreakClosesTheIdleStretch() {
+        settings.idleDetectionEnabled = true
+        settings.idleThresholdSeconds = 60
+        settings.shortBreakDuration = 20
+        bm.resetForTesting()
+        let idleTypes: Set<StatsEventType> = [.idleStarted, .idleEnded]
+
+        IdleDetector.idleTimeOverrideForTesting = 300
+        var mark = statsMark
+        bm.checkIdleForTesting()
+        XCTAssertEqual(bm.state, .idle)
+        bm.pauseByUser()
+        XCTAssertEqual(loggedEvents(since: mark, idleTypes), [.idleStarted, .idleEnded], "pausing from idle must close the idle stretch")
+
+        bm.resumeByUser()
+        mark = statsMark
+        bm.checkIdleForTesting()
+        XCTAssertEqual(bm.state, .idle)
+        bm.startBreakNow()
+        XCTAssertEqual(loggedEvents(since: mark, idleTypes), [.idleStarted, .idleEnded], "starting a break from idle must close the idle stretch")
+
+        // Coming back the normal way still logs exactly one end.
+        for _ in 0..<20 { bm.breakTick() }
+        mark = statsMark
+        bm.checkIdleForTesting()
+        XCTAssertEqual(bm.state, .idle)
+        IdleDetector.idleTimeOverrideForTesting = 0
+        bm.checkIdleForTesting()
+        XCTAssertEqual(bm.state, .working)
+        XCTAssertEqual(loggedEvents(since: mark, idleTypes), [.idleStarted, .idleEnded])
+    }
+
+    /// A break paused before its countdown ends wasn't taken, so it's logged
+    /// as skipped: every logged break start gets exactly one outcome. Without
+    /// one, the activity chart kept showing "on break" until a later break
+    /// ended. Stats only — the skip streak, cadence and Breaks taken stay as
+    /// they were. A finished break waiting for Back to work already logged
+    /// its completion, so pausing it adds nothing.
+    func testBreakPausedMidwayIsLoggedAsSkipped() {
+        settings.shortBreakDuration = 20
+        bm.resetForTesting()
+        let breakTypes: Set<StatsEventType> = [.breakStarted, .breakCompleted, .breakSkipped]
+
+        var mark = statsMark
+        bm.startBreak(isLong: false)
+        for _ in 0..<5 { bm.breakTick() }
+        bm.pauseByUser()
+        XCTAssertEqual(loggedEvents(since: mark, breakTypes), [.breakStarted, .breakSkipped])
+        XCTAssertEqual(bm.breaksSkippedCount, 0, "the consecutive-skip nudge isn't for pauses")
+        XCTAssertEqual(bm.breaksSinceLongBreak, 0)
+        XCTAssertEqual(bm.shortBreakCount, 0)
+
+        settings.keepBreakUntilEnded = true
+        bm.resumeByUser()
+        mark = statsMark
+        bm.startBreak(isLong: false)
+        for _ in 0..<20 { bm.breakTick() }
+        XCTAssertTrue(bm.isAwaitingBackToWork)
+        bm.pauseByUser()
+        XCTAssertEqual(loggedEvents(since: mark, breakTypes), [.breakStarted, .breakCompleted])
     }
 }
 
