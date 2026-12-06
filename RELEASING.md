@@ -78,7 +78,11 @@ unsigned DMG for local testing with `./release.sh --no-upload`.
 **Settings and stats migrations wait for the launch to be confirmed.** A
 new version can still be rolled back in its first couple of minutes, and the
 previous version then reads the same defaults. Run any migration through
-`UpdateManager.afterLaunchConfirmed`, never straight from launch.
+`UpdateManager.afterLaunchConfirmed`, never straight from launch. Such work
+runs only once the launch confirms: at least 10 seconds after a new
+version's first launch, longer if it has to wait out a rollback claim. Until
+then the app (and sync) run on the unmigrated settings, so a migration must
+tolerate the new version running briefly on them.
 
 ### What 1.3.0's updater does with a release
 
@@ -148,11 +152,12 @@ your release unattended, so know how it behaves:
 
 **If a published release turns out broken,** never replace its DMG. Publish a
 fixed `X.Y.Z+1` as soon as possible. Turning the broken release back into a
-draft stops installs on any Mac that checks the feed before installing, and
-every install checks first unless the Mac's last answer is under 10 minutes
-old: a Mac that already downloaded it deletes it at that check. A Mac
-already mid-install (its check passed and the swap is under way) can still
-finish. Copies that already have it get the fix as a normal update.
+draft stops installs on any Mac that checks the feed before installing. From
+1.3.0, every install needs an answer from the feed under 10 minutes old
+offering exactly that version, and a Mac that already downloaded it deletes
+it at that check. A Mac that got its answer in the 10 minutes before you
+withdrew the release, or is already mid-install, can still finish. Copies
+that already have it get the fix as a normal update.
 
 ### The update test
 
@@ -226,6 +231,39 @@ every release, the way users get Glance:
    `.glance-old-*.app` is left behind for long; and the broken version isn't
    downloaded or installed again (`defaults read com.glance.app
    updateFailedVersion` names it, with a `retryAfter` far in the future).
+
+### Manual checks for the update manager
+
+The unit tests cover the updater's decisions, not `UpdateManager` wiring
+them together. After changing the update manager, check these by hand with a
+Debug build signed as in the update test (step 1) and `debugUpdateFeedURL`
+pointing at a local feed. To get a staged copy, let an automatic install
+download while you keep using the Mac, then quit Glance: the copy waits in
+`~/Library/Caches/com.glance.app` (`defaults read com.glance.app
+updateStagedVersion`). Watch `log stream --predicate 'subsystem ==
+"com.glance.app"'`, and for the helper `log show --last 1h --predicate
+'process == "logger"' | grep glance-update`.
+
+- Relaunch with a staged copy and the feed offering (a) the same version:
+  it installs shortly after launch; (b) nothing (server stopped): no install,
+  and it asks the feed again every 15 minutes; (c) an older version: the
+  staged copy is deleted and nothing installs.
+- Delete the staged copy's `glance-update.*` folder while Glance runs, then
+  leave the Mac idle for a quiet moment: it downloads again once and
+  installs, with no failure shown.
+- With a staged copy waiting, change the feed to an older version and put
+  the Mac to sleep at once for more than 10 minutes. On waking, nothing
+  installs before a fresh check, and that check deletes the staged copy.
+- An `open` that fails: build the old side with `opener: "/usr/bin/false"`
+  in `UpdateInstaller.spawnHelper` (never commit this). After about 30
+  seconds the previous version is back; the helper logs "Opening Glance
+  failed 5 times" and "Putting the previous version back" (it exits 3), the
+  handshake folder holds an `unopened` marker, and `updateFailedVersion` has
+  a `retryAfter` three days out.
+- A build of the release with `LSMinimumSystemVersion` above this macOS
+  (edit its Info.plist before signing): refused before the swap, with no
+  failure shown, and `updateFailedVersion` names it with a `retryAfter` far
+  in the future. Update opens the release page.
 
 ### Accepted trade-offs
 
