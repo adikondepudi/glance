@@ -306,6 +306,9 @@ class AppSettings: ObservableObject {
     @AppStorage("showMenuBarTimer") var showMenuBarTimer: Bool = true
     @AppStorage("showMenuBarIcon") var showMenuBarIcon: Bool = true
     @AppStorage("hasCompletedOnboarding") var hasCompletedOnboarding: Bool = false
+    /// Download updates in the background and install them at a quiet moment
+    /// (only copies signed with a Developer ID, in a writable folder).
+    @AppStorage("installUpdatesAutomatically") var installUpdatesAutomatically: Bool = true
     // askOnIdleReturn removed — idle always silently resets timer
 
     // MARK: Menu Bar Icon

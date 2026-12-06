@@ -61,6 +61,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         setupGlobalShortcuts()
         migrateSoundSettings()
         setupSync()
+        UpdateManager.shared.start()
 
         // Onboarding (#11)
         if !settings.hasCompletedOnboarding {
@@ -71,6 +72,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         sync.stop()
         stats.saveNow()
+        UpdateManager.shared.applicationWillTerminate()
     }
 
     // MARK: - Mac Sync
@@ -325,14 +327,22 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             alert.informativeText = String(localized: "Glance \(current) is the latest version.", comment: "Argument is a version number")
             alert.alertStyle = .informational
         case .available(let version):
+            let updates = UpdateManager.shared
             alert.messageText = String(localized: "Update Available")
-            alert.informativeText = String(localized: "Glance \(version) is available.", comment: "Argument is a version number")
-            alert.addButton(withTitle: String(localized: "Download", comment: "Update alert button"))
+            if updates.installState == .ready {
+                alert.informativeText = String(localized: "Glance \(version) is ready to install", comment: "Argument is a version number; the update is downloaded and verified")
+                alert.addButton(withTitle: String(localized: "Install Now", comment: "Button: install a downloaded update and relaunch"))
+            } else {
+                alert.informativeText = String(localized: "Glance \(version) is available.", comment: "Argument is a version number")
+                alert.addButton(withTitle: String(localized: "Update"))
+            }
             alert.addButton(withTitle: String(localized: "Later", comment: "Update alert button"))
             alert.alertStyle = .informational
             let response = alert.runModal()
             if response == .alertFirstButtonReturn {
-                UpdateManager.shared.openReleasePage()
+                updates.updateNow { [weak self] failure in
+                    self?.showUpdateFailedAlert(failure)
+                }
             }
             return
         case .error:
@@ -343,6 +353,18 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         alert.runModal()
+    }
+
+    @MainActor private func showUpdateFailedAlert(_ failure: UpdateFailure) {
+        let alert = NSAlert()
+        alert.messageText = String(localized: "Couldn't update Glance", comment: "An update failed to download or install")
+        alert.informativeText = failure.message
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: String(localized: "Open Release Page", comment: "Button: open the release's web page to update by hand"))
+        alert.addButton(withTitle: String(localized: "Cancel"))
+        if alert.runModal() == .alertFirstButtonReturn {
+            UpdateManager.shared.openReleasePage()
+        }
     }
 
     @objc private func contextOpenSettings() {
