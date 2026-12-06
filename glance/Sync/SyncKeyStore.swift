@@ -62,14 +62,21 @@ final class KeychainSyncKeyStore: SyncKeyStore {
 
 /// Keys in memory only: tests and previews.
 final class InMemorySyncKeyStore: SyncKeyStore {
+    struct WriteFailed: Error {}
+
     private(set) var keys: [DeviceID: SymmetricKey] = [:]
+    /// Makes `setKey` throw, like a locked or broken keychain.
+    var failsWrites = false
 
     init(_ keys: [DeviceID: SymmetricKey] = [:]) {
         self.keys = keys
     }
 
     func key(for peer: DeviceID) -> SymmetricKey? { keys[peer] }
-    func setKey(_ key: SymmetricKey, for peer: DeviceID) throws { keys[peer] = key }
+    func setKey(_ key: SymmetricKey, for peer: DeviceID) throws {
+        if failsWrites { throw WriteFailed() }
+        keys[peer] = key
+    }
     func removeKey(for peer: DeviceID) { keys[peer] = nil }
 }
 

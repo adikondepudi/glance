@@ -164,7 +164,11 @@ final class SyncPairingTests: XCTestCase {
         network.pump()
         XCTAssertEqual(a.pairing?.phase, .waitingForPeerConfirmation(code: code))
         XCTAssertEqual(b.pairing?.phase, .comparing(code: code))
-        assertNothingStored()
+        // A saved the key before confirming, but isn't paired until B confirms.
+        XCTAssertNotNil(key(idA, for: idB))
+        XCTAssertTrue(stores[idA]!.peers.peers.isEmpty)
+        XCTAssertTrue(stores[idB]!.keys.keys.isEmpty)
+        XCTAssertFalse(a.isTrusted(idB))
 
         b.confirmPairingCode()
         network.pump()
@@ -316,6 +320,62 @@ final class SyncPairingTests: XCTestCase {
         XCTAssertEqual(a.pairing?.phase, .failed(.connectionLost))
         XCTAssertEqual(b.pairing?.phase, .failed(.connectionLost))
         assertNothingStored()
+    }
+
+    // MARK: - Saving the key
+
+    private func sentConfirm(from: DeviceID, to: DeviceID) -> Bool {
+        transports[from]!.sent.contains {
+            guard $0.to == to, case .pairing(.confirm(_)) = $0.envelope.payload else { return false }
+            return true
+        }
+    }
+
+    func testAMacThatCantSaveTheKeyNeverConfirms() {
+        let (a, b) = nearbyPair()
+        stores[idB]!.keys.failsWrites = true
+        XCTAssertNotNil(requestAndAccept(a, b))
+        a.confirmPairingCode()
+        network.pump()
+        XCTAssertNotNil(key(idA, for: idB), "A keeps the key before confirming")
+
+        b.confirmPairingCode()
+        network.pump()
+        XCTAssertEqual(b.pairing?.phase, .failed(.couldNotSave))
+        XCTAssertFalse(sentConfirm(from: idB, to: idA), "B never told A the codes match")
+        XCTAssertEqual(a.pairing?.phase, .failed(.cancelled))
+        assertNothingStored()
+        XCTAssertFalse(a.isTrusted(idB))
+        XCTAssertFalse(b.isTrusted(idA))
+    }
+
+    func testAnUnfinishedRePairPutsTheOldKeyBack() throws {
+        let (first, b) = nearbyPair()
+        pairAB(first, b)
+        let original = try XCTUnwrap(key(idB, for: idA))
+        first.stop()
+        network.pump()
+        stores[idA] = SyncTestStores()  // A lost its key
+        let a = makeCoordinator(idA, name: "MacBook Pro")
+        a.start()
+        network.pump()
+
+        b.pair(with: idA)  // Pair Again, from B
+        network.pump()
+        waitForArming(a, b)
+        a.acceptPairingRequest()
+        network.pump()
+        waitForArming(a, b)
+        b.confirmPairingCode()
+        network.pump()
+        XCTAssertNotEqual(key(idB, for: idA), original, "written before B confirmed")
+
+        a.cancelPairing()  // the codes didn't match
+        network.pump()
+        XCTAssertEqual(b.pairing?.phase, .failed(.cancelled))
+        XCTAssertEqual(key(idB, for: idA), original, "B's old key is back")
+        XCTAssertEqual(b.pairedPeers.map(\.id), [idA])
+        XCTAssertNil(key(idA, for: idB))
     }
 
     // MARK: - Prompt safety

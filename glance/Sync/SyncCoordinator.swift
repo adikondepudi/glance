@@ -169,6 +169,11 @@ final class SyncCoordinator: ObservableObject {
         var armedAtTick: Int
         var localConfirmed = false
         var peerConfirmed = false
+        /// The new key is already in the key store (written before this Mac
+        /// sent its confirmation); undone if the pairing doesn't finish.
+        var keyWritten = false
+        /// What the key store held for the peer before, restored on rollback.
+        var previousKey: SymmetricKey?
     }
 
     /// - Parameters:
@@ -243,6 +248,7 @@ final class SyncCoordinator: ObservableObject {
         guard isRunning else { return }
         if let active = activePairing {
             sendClear(.pairing(.cancel), to: active.peer)
+            rollBackKey(active)
         }
         activePairing = nil
         pairing = nil
@@ -596,7 +602,23 @@ final class SyncCoordinator: ObservableObject {
     /// The user says the code on this Mac matches the one on the other.
     func confirmPairingCode() {
         guard var active = activePairing, case .comparing(let code)? = pairing?.phase,
-              pairing?.canRespond == true, let mac = active.session?.confirmationMAC else { return }
+              pairing?.canRespond == true, let mac = active.session?.confirmationMAC,
+              let key = active.session?.pairingKey else { return }
+        // Never overwrite a pairing this Mac's user didn't choose to replace.
+        if active.role == .responder && (paired[active.peer] != nil || keyStore.key(for: active.peer) != nil) {
+            failPairing(.verificationFailed, notifyPeer: true)
+            return
+        }
+        // Keep the key first, and only then tell the other Mac the codes
+        // match: if this Mac can't store it, neither Mac ends up paired.
+        active.previousKey = keyStore.key(for: active.peer)
+        do {
+            try keyStore.setKey(key, for: active.peer)
+        } catch {
+            failPairing(.couldNotSave, notifyPeer: true)
+            return
+        }
+        active.keyWritten = true
         active.localConfirmed = true
         activePairing = active
         sendClear(.pairing(.confirm(mac: mac)), to: active.peer)
@@ -704,20 +726,10 @@ final class SyncCoordinator: ObservableObject {
     /// Both users confirmed and both confirmations checked out: store the key
     /// and switch this connection to the encrypted channel.
     private func completePairing() {
-        guard let active = activePairing, let key = active.session?.pairingKey else { return }
+        // Both confirmed; the key was stored before this Mac confirmed.
+        guard let active = activePairing, active.keyWritten, let key = active.session?.pairingKey else { return }
         activePairing = nil
-        // Never overwrite a pairing this Mac's user didn't choose to replace.
-        if active.role == .responder && (paired[active.peer] != nil || keyStore.key(for: active.peer) != nil) {
-            pairing?.phase = .failed(.verificationFailed)
-            return
-        }
         unansweredPairingRequests = 0
-        do {
-            try keyStore.setKey(key, for: active.peer)
-        } catch {
-            pairing?.phase = .failed(.couldNotSave)
-            return
-        }
         pairingKeys[active.peer] = key
         paired[active.peer] = SyncPairedPeer(id: active.peer, name: displayName(active.peer), pairedAt: now())
         savePairings()
@@ -731,6 +743,7 @@ final class SyncCoordinator: ObservableObject {
     private func failPairing(_ reason: SyncPairingFailure, notifyPeer: Bool) {
         guard let active = activePairing else { return }
         activePairing = nil
+        rollBackKey(active)
         if notifyPeer { sendClear(.pairing(.cancel), to: active.peer) }
         let unanswered = pairing?.phase == .incomingRequest
         if active.role == .responder && (unanswered || reason == .verificationFailed || reason == .timedOut) {
@@ -741,6 +754,16 @@ final class SyncCoordinator: ObservableObject {
             pairing = nil
         } else {
             pairing?.phase = .failed(reason)
+        }
+    }
+
+    /// Undoes `confirmPairingCode`'s key write for a pairing that didn't finish.
+    private func rollBackKey(_ active: ActivePairing) {
+        guard active.keyWritten else { return }
+        if let previous = active.previousKey {
+            try? keyStore.setKey(previous, for: active.peer)
+        } else {
+            keyStore.removeKey(for: active.peer)
         }
     }
 
