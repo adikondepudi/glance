@@ -336,54 +336,6 @@
           }
         }
       }
-    },
-    "NSMicrophoneUsageDescription" : {
-      "comment" : "Privacy - Microphone Usage Description",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "glance prüft, ob dein Mikrofon aktiv ist, um Meetings zu erkennen und Pausenerinnerungen auszusetzen."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "glance checks if your microphone is active to detect meetings and pause break reminders."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "glance comprueba si el micrófono está activo para detectar reuniones y pausar los recordatorios de descanso."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "glance vérifie si votre micro est actif pour détecter les réunions et suspendre les rappels de pause."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "glanceは会議を検出して休憩リマインダーを一時停止するために、マイクが使用中かどうかを確認します。"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O glance verifica se o microfone está ativo para detectar reuniões e pausar os lembretes de intervalo."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "glance 会检查你的麦克风是否处于活跃状态，以检测会议并暂停休息提醒。"
-          }
-        }
-      }
     }
   },
   "version" : "1.0"

@@ -7,19 +7,12 @@ class SmartPauseManager: ObservableObject {
     static let shared = SmartPauseManager()
 
     private let settings = AppSettings.shared
-    private let microphone = MicrophoneMonitor.shared
 
     func currentPauseReason() -> String? {
         let runningApps = NSWorkspace.shared.runningApplications
 
         if settings.detectMeetings && isMeetingActive(runningApps) {
             return String(localized: "Meeting or Call", comment: "Why breaks are paused; shown in the menu bar")
-        }
-        if settings.detectMicrophone {
-            microphone.start()
-            if microphone.isInUse { return String(localized: "Microphone in Use", comment: "Why breaks are paused; shown in the menu bar") }
-        } else {
-            microphone.stop()
         }
         if settings.detectScreenRecording && isScreenRecording(runningApps) {
             return String(localized: "Screen Recording", comment: "Why breaks are paused; shown in the menu bar")

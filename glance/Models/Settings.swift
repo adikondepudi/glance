@@ -248,7 +248,6 @@ class AppSettings: ObservableObject {
     @AppStorage("detectScreenRecording") var detectScreenRecording: Bool = true
     @AppStorage("detectFullscreenGaming") var detectFullscreenGaming: Bool = true
     @AppStorage("smartPauseCooldown") var smartPauseCooldown: Int = 120 // seconds
-    @AppStorage("detectMicrophone") var detectMicrophone: Bool = false
 
     // MARK: Calendar-Aware Breaks
     @AppStorage("calendarPauseEnabled") var calendarPauseEnabled: Bool = false

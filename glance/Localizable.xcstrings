@@ -5465,46 +5465,6 @@
         }
       }
     },
-    "Catches audio-only calls, like FaceTime Audio or iPhone calls on your Mac. Dictation and voice recording also pause breaks. Glance never listens; it only checks whether the microphone is on." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Erkennt reine Audioanrufe wie FaceTime Audio oder iPhone-Anrufe auf deinem Mac. Auch die Diktierfunktion und Sprachaufnahmen setzen Pausen aus. Glance hört nie mit, sondern prüft nur, ob das Mikrofon eingeschaltet ist."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Detecta llamadas solo de audio, como FaceTime Audio o las llamadas del iPhone en tu Mac. El dictado y la grabación de voz también pausan los descansos. Glance nunca escucha; solo comprueba si el micrófono está activo."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Détecte les appels audio, comme FaceTime Audio ou les appels iPhone sur votre Mac. La Dictée et l'enregistrement vocal suspendent aussi les pauses. Glance n'écoute jamais ; il vérifie seulement si le micro est activé."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "FaceTimeオーディオやMacでのiPhoneの通話など、音声のみの通話も検出します。音声入力や録音中も休憩は一時停止されます。Glanceが音声を聞くことはなく、マイクがオンかどうかを確認するだけです。"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Detecta chamadas só de áudio, como Áudio do FaceTime ou chamadas do iPhone no Mac. Ditado e gravação de voz também pausam os intervalos. O Glance nunca escuta; ele apenas verifica se o microfone está ligado."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "可检测纯语音通话，例如 FaceTime 语音通话或在 Mac 上接听的 iPhone 电话。听写和录音也会暂停休息。Glance 从不监听，只检查麦克风是否开启。"
-          }
-        }
-      }
-    },
     "Check failed" : {
       "localizations" : {
         "de" : {
@@ -11713,47 +11673,6 @@
         }
       }
     },
-    "Microphone in Use" : {
-      "comment" : "Why breaks are paused; shown in the menu bar",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mikrofon aktiv"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Micrófono en uso"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Micro utilisé"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "マイク使用中"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Microfone em uso"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "麦克风使用中"
-          }
-        }
-      }
-    },
     "Mode" : {
       "localizations" : {
         "de" : {
@@ -14210,46 +14129,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已暂停 — %@"
-          }
-        }
-      }
-    },
-    "Pauses breaks when an app is using your microphone, including audio-only calls" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Setzt Pausen aus, wenn eine App dein Mikrofon nutzt, auch bei reinen Audioanrufen"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pausa los descansos cuando una app usa el micrófono, incluidas las llamadas solo de audio"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Suspend les pauses quand une app utilise votre micro, y compris les appels audio"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Appがマイクを使用しているとき（音声のみの通話を含む）は休憩を一時停止します"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pausa os intervalos quando um app está usando o microfone, incluindo chamadas só de áudio"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "当有 App 正在使用麦克风（包括纯语音通话）时暂停休息"
           }
         }
       }

@@ -22,8 +22,6 @@
     <true/>
     <key>NSCameraUsageDescription</key>
     <string>glance checks if your camera is active to detect meetings and pause break reminders.</string>
-    <key>NSMicrophoneUsageDescription</key>
-    <string>glance checks if your microphone is active to detect meetings and pause break reminders.</string>
     <key>NSCalendarsFullAccessUsageDescription</key>
     <string>glance checks when your calendar events start and end, and whether they mark you as busy, so it can hold breaks during meetings. Event data never leaves your Mac.</string>
     <key>NSCalendarsUsageDescription</key>
