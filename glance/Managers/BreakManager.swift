@@ -556,9 +556,25 @@ class BreakManager: ObservableObject {
         pauseResumeTimer = nil
         workTimer?.invalidate()
         breakTimer?.invalidate()
+        if case .onBreak(let isLong) = state {
+            abandonBreakForPause(isLong: isLong)
+        }
         state = .paused
         NotificationCenter.default.post(name: .dismissBreakOverlay, object: nil)
         NotificationCenter.default.post(name: .dismissBreakReminder, object: nil)
+    }
+
+    /// Pausing mid-break (⌘⇧P, the Pause intents) takes the overlay down
+    /// without ending the break, so undo what `startBreak` switched on: send
+    /// the break-end automations and Focus signal to pair with the start ones
+    /// that already ran. Otherwise the break Focus stays on across every
+    /// synced device until some later break ends. No end sound — this isn't
+    /// "break over, back to work" — and no completed/skipped stats.
+    private func abandonBreakForPause(isLong: Bool) {
+        automation.runAutomations(for: isLong ? .longBreakEnd : .breakEnd)
+        focusBridge.breakDidEnd()
+        isMovementBreak = false
+        currentBreakIsDowngraded = false
     }
 
     func pauseTemporarily(seconds: Int) {

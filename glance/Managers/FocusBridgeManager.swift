@@ -23,6 +23,11 @@ final class FocusBridgeManager {
     private static let shortcutsBinary = "/usr/bin/shortcuts"
     private static let commandTimeout: TimeInterval = 15
 
+    /// Testing hook: when set, receives each shortcut name instead of
+    /// launching `shortcuts run`, so hosted unit tests can check which signals
+    /// were sent without toggling the developer's real Focus.
+    static var runShortcutOverrideForTesting: ((String) -> Void)?
+
     private init() {}
 
     // MARK: - Break Hooks
@@ -57,6 +62,10 @@ final class FocusBridgeManager {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             logger.warning("Focus sync is enabled but no shortcut name is configured")
+            return
+        }
+        if let override = Self.runShortcutOverrideForTesting {
+            override(trimmed)
             return
         }
 

@@ -39,6 +39,7 @@ final class BreakManagerTests: XCTestCase {
         "officeHours", "scheduledBreaks", "automations",
         "hasCompletedOnboarding", "customMessages", "movementMessages",
         "idleDetectionEnabled", "idleThresholdSeconds",
+        "focusSyncEnabled", "focusSyncStartShortcut", "focusSyncEndShortcut",
     ]
 
     /// Redirects StatsManager's on-disk persistence to a per-run scratch
@@ -88,6 +89,8 @@ final class BreakManagerTests: XCTestCase {
         settings.playSoundLongBreakStart = false
         settings.playSoundLongBreakEnd = false
         settings.automations = []
+        // Never run the developer's real Focus shortcuts from a test.
+        settings.focusSyncEnabled = false
         settings.scheduledBreaks = []
         settings.officeHours = OfficeHoursSchedule() // enabled = false
         settings.hasCompletedOnboarding = true
@@ -111,6 +114,7 @@ final class BreakManagerTests: XCTestCase {
         bm.resetForTesting()
         sandbox.restoreAll()
         IdleDetector.idleTimeOverrideForTesting = nil
+        FocusBridgeManager.runShortcutOverrideForTesting = nil
         bm = nil
         settings = nil
         sandbox = nil
@@ -416,6 +420,33 @@ final class BreakManagerTests: XCTestCase {
         bm.resumeByUser()
         XCTAssertEqual(bm.state, .working)
         XCTAssertFalse(bm.isPausedByUser)
+    }
+
+    /// ⌘⇧P / the Pause intents work mid-break. The pause takes the overlay
+    /// down, so the break-end Focus signal must go out; it used to be skipped,
+    /// leaving the break Focus on across every synced device.
+    func testPausingMidBreakSendsBreakEndedFocusSignal() {
+        settings.focusSyncEnabled = true
+        settings.focusSyncStartShortcut = "Test Break Started"
+        settings.focusSyncEndShortcut = "Test Break Ended"
+        settings.longBreakEnabled = true
+        settings.movementBreaksEnabled = true
+        var ran: [String] = []
+        FocusBridgeManager.runShortcutOverrideForTesting = { ran.append($0) }
+        bm.resetForTesting()
+
+        bm.startLongBreakNow()
+        XCTAssertEqual(ran, ["Test Break Started"])
+        XCTAssertTrue(bm.isMovementBreak)
+
+        bm.pauseByUser()
+        XCTAssertEqual(bm.state, .paused)
+        XCTAssertEqual(ran, ["Test Break Started", "Test Break Ended"], "pausing mid-break must turn the break Focus back off")
+        XCTAssertFalse(bm.isMovementBreak, "the abandoned break is no longer a movement break")
+
+        bm.resumeByUser()
+        bm.pauseByUser() // pausing while working sends nothing
+        XCTAssertEqual(ran.count, 2)
     }
 
     // MARK: - smart pause resume, floored at cooldown
