@@ -346,10 +346,22 @@ struct SyncCountdown: Codable, Equatable {
     var secondsRemaining: Int?
     var isLongBreak: Bool?
 
+    /// Longest countdown another Mac can report; anything outside
+    /// 0...maxSeconds is clamped when decoded.
+    static let maxSeconds = 7 * 24 * 60 * 60
+
     init(phase: Phase, secondsRemaining: Int? = nil, isLongBreak: Bool? = nil) {
         self.phase = phase
         self.secondsRemaining = secondsRemaining
         self.isLongBreak = isLongBreak
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        phase = try container.decode(Phase.self, forKey: .phase)
+        secondsRemaining = try container.decodeIfPresent(Int.self, forKey: .secondsRemaining)
+            .map { min(max($0, 0), Self.maxSeconds) }
+        isLongBreak = try container.decodeIfPresent(Bool.self, forKey: .isLongBreak)
     }
 
     /// Maps this Mac's break state to what other Macs get to see.
@@ -375,7 +387,7 @@ struct SyncCountdown: Codable, Equatable {
         guard seconds > 0, let remaining = secondsRemaining,
               phase == .working || phase == .onBreak else { return self }
         var copy = self
-        copy.secondsRemaining = max(0, remaining - seconds)
+        copy.secondsRemaining = remaining > seconds ? remaining - seconds : 0  // never overflows
         return copy
     }
 
