@@ -281,6 +281,14 @@ enum UpdateRetryPolicy {
 /// Written by the copy that swaps an update in, read by the copies launched
 /// after it, until the new version confirms it started (or the previous one
 /// is put back).
+///
+/// A permanent contract: the version being replaced writes this record and
+/// the version replacing it — any future version — reads it to confirm its
+/// launch. Its JSON keys, `UpdateRecords.pendingLaunchKey`, the work
+/// directory and sibling name prefixes and the handshake file names
+/// (`UpdateInstaller.HandshakeFile`) must never change, or copies that are
+/// mid-update are stranded: the new version never confirms and the previous
+/// one is put back. `UpdateTests.testUpdateHandshakeContractIsPinned` pins them.
 struct PendingUpdateLaunch: Codable, Equatable {
     /// The version swapped in, and the one it replaced.
     let version: String
@@ -322,10 +330,41 @@ enum UpdateLaunchRole: Equatable {
     }
 }
 
+/// A verified update waiting in Glance's temporary folder, remembered so it
+/// can be installed the next time Glance starts. Only the version that wrote
+/// it acts on it; any other just lets it go.
+struct StagedUpdateRecord: Codable, Equatable {
+    let version: String
+    let appPath: String
+    let workDirectoryPath: String
+}
+
 /// The updater's records in UserDefaults, as JSON.
 enum UpdateRecords {
+    /// Read across versions: see `PendingUpdateLaunch`.
     static let pendingLaunchKey = "updatePendingLaunch"
+    /// Read across versions: a version that didn't start stays skipped.
     static let failedUpdateKey = "updateFailedVersion"
+    static let stagedUpdateKey = "updateStagedVersion"
+    /// The hidden copies next to the app that swaps created, so leftovers can
+    /// be removed without listing the app's folder.
+    static let siblingPathsKey = "updateSiblingPaths"
+
+    static func stagedUpdate(in defaults: UserDefaults) -> StagedUpdateRecord? {
+        decode(defaults.data(forKey: stagedUpdateKey))
+    }
+
+    static func setStagedUpdate(_ staged: StagedUpdateRecord?, in defaults: UserDefaults) {
+        set(staged, forKey: stagedUpdateKey, in: defaults)
+    }
+
+    static func siblingPaths(in defaults: UserDefaults) -> [String] {
+        decode(defaults.data(forKey: siblingPathsKey)) ?? []
+    }
+
+    static func setSiblingPaths(_ paths: [String], in defaults: UserDefaults) {
+        set(paths.isEmpty ? nil : paths, forKey: siblingPathsKey, in: defaults)
+    }
 
     static func pendingLaunch(in defaults: UserDefaults) -> PendingUpdateLaunch? {
         decode(defaults.data(forKey: pendingLaunchKey))
@@ -393,6 +432,16 @@ enum UpdateInstallTiming {
     static let minimumIdle: TimeInterval = 120
     /// Keep clear of the pre-break heads-up by this much more.
     static let breakMargin = 60
+
+    /// Whether an update downloaded and verified before Glance last quit
+    /// installs as Glance starts — watched for a failed launch like any other
+    /// install. Not while this copy is itself a new version that hasn't
+    /// confirmed its launch yet.
+    static func installsStagedUpdateAtLaunch(_ staged: SemanticVersion, currentVersion: SemanticVersion,
+                                             installsAutomatically: Bool, mayInstallAutomatically: Bool,
+                                             confirmingLaunch: Bool) -> Bool {
+        installsAutomatically && mayInstallAutomatically && !confirmingLaunch && staged > currentVersion
+    }
 
     /// Whether a downloaded update may install (and relaunch Glance) now:
     /// the user has been away for a couple of minutes, and no break, heads-up,

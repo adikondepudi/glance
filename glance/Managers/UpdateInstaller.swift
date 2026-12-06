@@ -27,6 +27,10 @@ struct StagedUpdate: Equatable {
     let version: SemanticVersion
     let appURL: URL
     let workDirectory: URL
+
+    var record: StagedUpdateRecord {
+        StagedUpdateRecord(version: version.description, appPath: appURL.path, workDirectoryPath: workDirectory.path)
+    }
 }
 
 /// The side effects of self-updating: fetching the release feed, downloading
@@ -34,12 +38,16 @@ struct StagedUpdate: Equatable {
 /// and the launch handshake that keeps the previous version until the new one
 /// has started. Every decision lives in UpdateLogic.
 ///
-/// How an install goes:
+/// Every install is run by the version being replaced, so this code ships
+/// frozen into each release for its next update. How an install goes:
 /// 1. Glance copies the verified update next to the app, checks its signature
-///    and version again, and swaps the two bundles in one atomic rename
-///    (`renamex_np` with `RENAME_SWAP`). The previous version stays next to the
-///    app as a hidden `.glance-old-*.app`. If anything fails before the swap,
-///    nothing has changed.
+///    and version again, checks the app on disk is still this version, and
+///    swaps the two bundles in one atomic rename (`renamex_np` with
+///    `RENAME_SWAP`) while holding the bundle lock exclusively. The previous
+///    version stays next to the app as a hidden `.glance-old-*.app`; the
+///    hidden paths are recorded so a later launch can clean up without
+///    listing the app's folder. If anything fails before the swap, nothing
+///    has changed.
 /// 2. Glance records a `PendingUpdateLaunch`, starts `helperScript` and quits.
 ///    The helper never touches an app bundle: it waits for Glance to exit,
 ///    opens the new version, and waits for it to confirm.
@@ -48,16 +56,25 @@ struct StagedUpdate: Equatable {
 ///    deletes the previous version.
 /// 4. If it hasn't confirmed `launchConfirmationWindow` seconds after being
 ///    opened, the helper claims the handshake instead (`pending` to
-///    `rollback`) and opens the previous version from its hidden copy with
-///    `restoreArgument`. That copy swaps itself back into place, and the
-///    helper it starts opens it from there.
-/// Only one rename of `pending` can succeed, so the new version and the helper
-/// never both win. At quit, step 1 runs without relaunching; the new version
-/// confirms whenever it next starts.
+///    `rollback`) and runs the previous version's executable from its hidden
+///    copy with `restoreArgument`. That copy locks the handshake file, claims
+///    it (`rollback` to `restoring`), stops the new version, takes the bundle
+///    lock, swaps itself back into place, marks the handshake `restored`, and
+///    has a helper open it from there. If it can't, it hands the handshake
+///    back (`restoring` to `pending`) and reopens the new version.
+/// 5. A new version that finds `rollback` waits `rollbackGrace` to be stopped;
+///    still running, the restore didn't happen, so it takes the handshake
+///    (`rollback` to `confirmed`) and stays. It also takes over a `restoring`
+///    whose lock nobody holds (the restorer died) if it's still in place.
+/// Every step is a rename of the one handshake file, so exactly one side wins
+/// each race, whatever the clocks say. Quitting never installs: a downloaded
+/// update installs the next time Glance starts, through the same steps.
 enum UpdateInstaller {
     static let workDirectoryPrefix = "glance-update."
     static let stagedSiblingPrefix = ".glance-update-"
     static let backupSiblingPrefix = ".glance-old-"
+    /// The verified copy's name inside the work directory.
+    static let stagedAppName = "Glance.app"
     /// Leftovers younger than this may belong to an update in progress.
     static let leftoverAge: TimeInterval = 10 * 60
     /// Passed to the previous version when it should put itself back.
@@ -66,11 +83,17 @@ enum UpdateInstaller {
     static let launchConfirmationDelay: TimeInterval = 10
     /// …and is restored over if it hasn't this many seconds after being opened.
     static let launchConfirmationWindow = 90
+    /// How long a new version that finds a rollback claim waits to be stopped
+    /// before deciding the restore isn't happening.
+    static let rollbackGrace: TimeInterval = 30
 
+    /// Part of the permanent contract described at `PendingUpdateLaunch`.
     enum HandshakeFile {
         static let pending = "pending"
         static let confirmed = "confirmed"
         static let rollback = "rollback"
+        static let restoring = "restoring"
+        static let restored = "restored"
     }
 
     /// Which step failed, for `log stream --predicate 'subsystem == "com.glance.app"'`.
@@ -112,31 +135,66 @@ enum UpdateInstaller {
         try? FileManager.default.removeItem(at: url)
     }
 
-    /// Removes what an interrupted update may have left: our temporary
-    /// directories, and staged or old copies next to the app. Skips anything
-    /// changed in the last `leftoverAge` (another copy of Glance may be
-    /// mid-install) and whatever `pending` still needs.
-    static func removeLeftovers(near bundleURL: URL, keeping pending: PendingUpdateLaunch?, now: Date = Date(),
-                                temporaryDirectory: URL = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)) {
-        let fileManager = FileManager.default
-        let kept = Set([pending?.handshakePath, pending?.previousAppPath, bundleURL.path].compactMap { $0.map(canonicalPath) })
-        func removeIfOld(_ url: URL) {
-            guard !kept.contains(canonicalPath(url.path)),
-                  let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
-                  now.timeIntervalSince(modified) > leftoverAge
-            else { return }
-            try? fileManager.removeItem(at: url)
-        }
-        for item in (try? fileManager.contentsOfDirectory(atPath: temporaryDirectory.path)) ?? []
+    /// Removes what an interrupted update may have left in Glance's temporary
+    /// folder, except anything changed in the last `leftoverAge` (another copy
+    /// of Glance may be mid-install) and the paths in `keeping`.
+    static func removeTemporaryLeftovers(keeping: [String], now: Date = Date(),
+                                         temporaryDirectory: URL = URL(fileURLWithPath: NSTemporaryDirectory(),
+                                                                       isDirectory: true)) {
+        let kept = Set(keeping.map(canonicalPath))
+        for item in (try? FileManager.default.contentsOfDirectory(atPath: temporaryDirectory.path)) ?? []
         where item.hasPrefix(workDirectoryPrefix) {
-            removeIfOld(temporaryDirectory.appendingPathComponent(item))
+            removeIfOld(temporaryDirectory.appendingPathComponent(item), kept: kept, now: now)
         }
-        let parent = bundleURL.deletingLastPathComponent()
-        guard fileManager.isWritableFile(atPath: parent.path) else { return }
-        for item in (try? fileManager.contentsOfDirectory(atPath: parent.path)) ?? []
-        where item.hasSuffix(".app") && (item.hasPrefix(stagedSiblingPrefix) || item.hasPrefix(backupSiblingPrefix)) {
-            removeIfOld(parent.appendingPathComponent(item))
+    }
+
+    /// Removes hidden copies that swaps recorded next to `bundleURL` — never
+    /// listing its folder, which in Desktop, Documents or Downloads would make
+    /// macOS ask for access. Skips what's recent or in `keeping`. Returns the
+    /// recorded paths that should stay recorded (still there).
+    static func removeSiblingLeftovers(_ recorded: [String], of bundleURL: URL, keeping: [String],
+                                       now: Date = Date()) -> [String] {
+        let kept = Set((keeping + [bundleURL.path]).map(canonicalPath))
+        let parent = canonicalPath(bundleURL.deletingLastPathComponent().path)
+        var remaining: [String] = []
+        for path in recorded {
+            let url = URL(fileURLWithPath: path)
+            let name = url.lastPathComponent
+            // Only ever a hidden sibling of the app: a damaged record names nothing else.
+            guard canonicalPath(url.deletingLastPathComponent().path) == parent, name.hasSuffix(".app"),
+                  name.hasPrefix(stagedSiblingPrefix) || name.hasPrefix(backupSiblingPrefix),
+                  FileManager.default.fileExists(atPath: path)
+            else { continue }
+            removeIfOld(url, kept: kept, now: now)
+            if FileManager.default.fileExists(atPath: path), !remaining.contains(path) { remaining.append(path) }
         }
+        return remaining
+    }
+
+    private static func removeIfOld(_ url: URL, kept: Set<String>, now: Date) {
+        guard !kept.contains(canonicalPath(url.path)),
+              let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+              now.timeIntervalSince(modified) > leftoverAge
+        else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    /// The staged update `record` names, if it's still there and where only
+    /// Glance puts one: `Glance.app` in a work directory directly inside the
+    /// temporary folder. A record naming anything else is ignored.
+    static func stagedUpdate(from record: StagedUpdateRecord,
+                             temporaryDirectory: URL = URL(fileURLWithPath: NSTemporaryDirectory(),
+                                                           isDirectory: true)) -> StagedUpdate? {
+        let work = URL(fileURLWithPath: record.workDirectoryPath, isDirectory: true)
+        let app = URL(fileURLWithPath: record.appPath, isDirectory: true)
+        var isDirectory: ObjCBool = false
+        guard let version = SemanticVersion(record.version),
+              work.lastPathComponent.hasPrefix(workDirectoryPrefix),
+              canonicalPath(work.deletingLastPathComponent().path) == canonicalPath(temporaryDirectory.path),
+              canonicalPath(app.path) == canonicalPath(work.appendingPathComponent(stagedAppName).path),
+              FileManager.default.fileExists(atPath: app.path, isDirectory: &isDirectory), isDirectory.boolValue
+        else { return nil }
+        return StagedUpdate(version: version, appURL: app, workDirectory: work)
     }
 
     private static func canonicalPath(_ path: String) -> String {
@@ -191,7 +249,7 @@ enum UpdateInstaller {
         }
 
         let mountPoint = workDirectory.appendingPathComponent("mount", isDirectory: true)
-        let staged = workDirectory.appendingPathComponent("Glance.app", isDirectory: true)
+        let staged = workDirectory.appendingPathComponent(stagedAppName, isDirectory: true)
         try? FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: false,
                                                  attributes: [.posixPermissions: 0o700])
         let attached = run("/usr/bin/hdiutil", ["attach", "-nobrowse", "-readonly", "-noautoopen",
@@ -334,13 +392,21 @@ enum UpdateInstaller {
 
     // MARK: Swap
 
+    /// Refuses a swap: the app on disk is no longer the version that's
+    /// running (another copy was installed meanwhile, say with Homebrew), so
+    /// the staged update must not go over it.
+    struct AppReplacedError: Error {}
+
     /// Puts the staged update in place of the app at `target` in one atomic
     /// rename, keeping the previous app next to it as a hidden
-    /// `.glance-old-*.app`. `verify` checks the copy beside the app right
-    /// before the swap. Throws — with nothing changed — if any step before the
-    /// swap fails. Blocks while ditto runs.
+    /// `.glance-old-*.app`. `recordSiblings` gets the hidden paths before
+    /// they're created. `verify` checks the copy beside the app right before
+    /// the swap, and the app at `target` must still be `currentVersion` of
+    /// Glance. Throws — with nothing changed — if any step before the swap
+    /// fails. Blocks while ditto runs.
     static func swapIn(_ staged: StagedUpdate, replacing target: URL, currentVersion: SemanticVersion,
-                       verify: (URL) -> Bool, token: String = UUID().uuidString) throws -> PendingUpdateLaunch {
+                       verify: (URL) -> Bool, recordSiblings: ([URL]) -> Void,
+                       token: String = UUID().uuidString) throws -> PendingUpdateLaunch {
         let fileManager = FileManager.default
         let eligibility = installEligibility(of: target)
         guard eligibility == .eligible else {
@@ -355,6 +421,7 @@ enum UpdateInstaller {
             logger.error("Creating the launch handshake failed")
             throw UpdateFailure.install
         }
+        recordSiblings([incoming, previous])
         // Same folder as the app, so the swap is a rename on one volume.
         guard run("/usr/bin/ditto", [staged.appURL.path, incoming.path], timeout: 120) else {
             logger.error("Copying the update next to the app failed")
@@ -369,6 +436,11 @@ enum UpdateInstaller {
             try? fileManager.removeItem(at: incoming)
             throw UpdateFailure.verification
         }
+        guard isGlance(at: target, version: currentVersion) else {
+            logger.error("The app on disk is no longer \(currentVersion.description, privacy: .public); not replacing it")
+            try? fileManager.removeItem(at: incoming)
+            throw AppReplacedError()
+        }
         guard exchange(incoming, target) else {
             logger.error("Swapping the app failed (errno \(errno))")
             try? fileManager.removeItem(at: incoming)
@@ -381,6 +453,18 @@ enum UpdateInstaller {
         return PendingUpdateLaunch(version: staged.version.description, previousVersion: currentVersion.description,
                                    appPath: target.path, previousAppPath: kept.path,
                                    handshakePath: staged.workDirectory.path)
+    }
+
+    /// Whether the bundle at `url` says it's Glance `version`. Not a security
+    /// check (the Info.plist isn't verified here): it keeps a swap or restore
+    /// from going over a different copy than the one it means to replace.
+    static func isGlance(at url: URL, version: SemanticVersion) -> Bool {
+        guard let data = try? Data(contentsOf: url.appendingPathComponent("Contents/Info.plist")),
+              let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              info["CFBundleIdentifier"] as? String == UpdateSignature.bundleIdentifier,
+              let versionString = info["CFBundleShortVersionString"] as? String
+        else { return false }
+        return SemanticVersion(versionString) == version
     }
 
     /// Swaps two directories in one atomic rename: both exist afterwards,
@@ -423,59 +507,135 @@ enum UpdateInstaller {
     enum LaunchConfirmation: Equatable {
         /// This new version stays; the previous one was deleted.
         case confirmed
-        /// Too late: the helper is putting the previous version back.
-        case restoring
+        /// The helper claimed a rollback, or the previous version is putting
+        /// itself back: keep running, and check again after `rollbackGrace`.
+        case waiting
+        /// The previous version is back in place: quit.
+        case restored
     }
 
-    /// Called by the new version once it has run for a little while. A
-    /// rollback claim older than `leftoverAge` is a restore that never
-    /// happened, so this version stays.
-    static func confirmLaunch(_ pending: PendingUpdateLaunch, now: Date = Date()) -> LaunchConfirmation {
+    /// Called by the new version once it has run for a little while, and
+    /// again while it's `.waiting`. With `reclaimRollback` (after waiting
+    /// `rollbackGrace`), it takes back a rollback claim nobody acted on.
+    /// Every decision is an atomic rename of the handshake file or made under
+    /// the restorer's lock, never a clock.
+    static func confirmLaunch(_ pending: PendingUpdateLaunch, reclaimRollback: Bool) -> LaunchConfirmation {
         let handshake = URL(fileURLWithPath: pending.handshakePath, isDirectory: true)
-        let rollback = handshake.appendingPathComponent(HandshakeFile.rollback)
-        if handshake.lastPathComponent.hasPrefix(workDirectoryPrefix),
-           rename(handshake.appendingPathComponent(HandshakeFile.pending).path,
-                  handshake.appendingPathComponent(HandshakeFile.confirmed).path) != 0,
-           let claimed = try? rollback.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
-           now.timeIntervalSince(claimed) < leftoverAge {
-            return .restoring
+        func path(_ file: String) -> String { handshake.appendingPathComponent(file).path }
+        func confirmed() -> LaunchConfirmation {
+            removePreviousCopy(pending)
+            return .confirmed
         }
-        // Confirmed now — or long ago, or the handshake was cleaned away with
-        // the temporary folder: either way nobody is restoring.
-        removePreviousCopy(pending)
-        return .confirmed
+        guard handshake.lastPathComponent.hasPrefix(workDirectoryPrefix) else { return confirmed() }
+        let fileManager = FileManager.default
+        // The file may be renamed under us between looks; try again then.
+        for _ in 0..<4 {
+            if rename(path(HandshakeFile.pending), path(HandshakeFile.confirmed)) == 0 { return confirmed() }
+            if fileManager.fileExists(atPath: path(HandshakeFile.rollback)) {
+                guard reclaimRollback else { return .waiting }
+                if rename(path(HandshakeFile.rollback), path(HandshakeFile.confirmed)) == 0 { return confirmed() }
+                continue
+            }
+            if fileManager.fileExists(atPath: path(HandshakeFile.restoring)) {
+                let claim = open(path(HandshakeFile.restoring), O_RDONLY | O_CLOEXEC)
+                guard claim >= 0 else { continue }
+                defer { close(claim) }
+                // The restorer holds this lock from before its claim until
+                // it's done: busy means it's at work.
+                guard flock(claim, LOCK_EX | LOCK_NB) == 0 else { return .waiting }
+                guard let version = SemanticVersion(pending.version),
+                      isGlance(at: URL(fileURLWithPath: pending.appPath), version: version)
+                else { return .restored }
+                // The restorer died before swapping: this version is still in place.
+                if rename(path(HandshakeFile.restoring), path(HandshakeFile.confirmed)) == 0 { return confirmed() }
+                continue
+            }
+            if fileManager.fileExists(atPath: path(HandshakeFile.restored)) { return .restored }
+            if !fileManager.fileExists(atPath: path(HandshakeFile.pending)) {
+                // Confirmed earlier, or the handshake was cleaned away with the
+                // temporary folder: either way nobody can restore.
+                return confirmed()
+            }
+        }
+        return .waiting
     }
 
-    /// Run by the previous version, opened from its hidden copy after the new
-    /// one didn't confirm: swaps itself back to the app's path and has the
-    /// helper open it there once this process exits.
-    static func restorePrevious(_ pending: PendingUpdateLaunch,
-                                relaunch: (PendingUpdateLaunch) -> Bool = startRelaunchHelper) -> Bool {
+    enum RestoreOutcome: Equatable {
+        /// The previous version is back at the app's path.
+        case restored
+        /// Nothing stopped or swapped: the new version kept itself, or the
+        /// bundles aren't the ones the record names (any claim was handed back).
+        case notNeeded
+        /// Stopped the new version but couldn't put the previous one back
+        /// (another account runs Glance from the bundle, or the swap failed):
+        /// the handshake went back to the new version, to be reopened.
+        case handedBack
+    }
+
+    /// Run by the previous version from its hidden copy after the new one
+    /// didn't confirm. Locks and claims the rollback, checks both bundles are
+    /// the versions the record names, stops the new version
+    /// (`stopNewVersion`), takes the bundle lock exclusively (`lockApp`, as a
+    /// swap does), and swaps itself back to the app's path.
+    static func restorePrevious(_ pending: PendingUpdateLaunch, stopNewVersion: () -> Void,
+                                lockApp: (URL) -> BundleLock?) -> RestoreOutcome {
         let app = URL(fileURLWithPath: pending.appPath)
         let previous = URL(fileURLWithPath: pending.previousAppPath)
-        guard isPreviousCopy(pending), exchange(previous, app) else {
-            logger.error("Putting the previous version back failed (errno \(errno))")
-            // Hand the handshake back so the new version keeps itself.
-            let handshake = URL(fileURLWithPath: pending.handshakePath)
-            _ = rename(handshake.appendingPathComponent(HandshakeFile.rollback).path,
-                       handshake.appendingPathComponent(HandshakeFile.pending).path)
-            return false
+        let handshake = URL(fileURLWithPath: pending.handshakePath, isDirectory: true)
+        func path(_ file: String) -> String { handshake.appendingPathComponent(file).path }
+        guard isPreviousCopy(pending), handshake.lastPathComponent.hasPrefix(workDirectoryPrefix),
+              let version = SemanticVersion(pending.version),
+              let previousVersion = SemanticVersion(pending.previousVersion)
+        else { return .notNeeded }
+
+        // Lock first, then claim: whenever `restoring` exists, its lock is held
+        // until it's renamed again, so a free lock means the restorer died.
+        let claim = open(path(HandshakeFile.rollback), O_RDONLY | O_CLOEXEC)
+        guard claim >= 0 else { return .notNeeded }
+        defer { close(claim) }
+        guard flock(claim, LOCK_EX | LOCK_NB) == 0,
+              rename(path(HandshakeFile.rollback), path(HandshakeFile.restoring)) == 0
+        else { return .notNeeded }
+
+        func handBack() { _ = rename(path(HandshakeFile.restoring), path(HandshakeFile.pending)) }
+        // Never stop or replace a copy someone installed meanwhile.
+        guard isGlance(at: app, version: version), isGlance(at: previous, version: previousVersion) else {
+            logger.error("The app or its previous copy isn't the version the update recorded; not restoring")
+            handBack()
+            return .notNeeded
         }
+        stopNewVersion()
+        let lock = lockApp(app)
+        defer { lock?.release() }
+        guard lock != nil, isGlance(at: app, version: version), exchange(previous, app) else {
+            logger.error("Putting the previous version back failed (locked: \(lock != nil), errno \(errno))")
+            handBack()
+            return .handedBack
+        }
+        _ = rename(path(HandshakeFile.restoring), path(HandshakeFile.restored))
         logger.notice("Put \(pending.previousVersion, privacy: .public) back after \(pending.version, privacy: .public) didn't start")
-        return relaunch(pending)
+        return .restored
     }
 
-    private static func startRelaunchHelper(_ pending: PendingUpdateLaunch) -> Bool {
-        spawnHelper(target: URL(fileURLWithPath: pending.appPath), previous: URL(fileURLWithPath: pending.previousAppPath),
-                    handshake: URL(fileURLWithPath: pending.handshakePath), watch: false)
+    /// The bundle lock on `app`, exclusively, waiting up to ten seconds for a
+    /// stopped copy to exit. nil if another copy (say in another account)
+    /// keeps running from it.
+    static func lockExclusively(_ app: URL) -> BundleLock? {
+        let lock = BundleLock(bundleURL: app)
+        for attempt in 0..<100 {
+            if lock.lockExclusive() { return lock }
+            if attempt < 99 { usleep(100_000) }
+        }
+        return nil
     }
 
     // MARK: Helper
 
     /// Starts the helper for this process: once it exits, open `target`, and
-    /// with `watch`, restore `previous` if `target` doesn't confirm in time.
-    static func spawnHelper(target: URL, previous: URL, handshake: URL, watch: Bool) -> Bool {
-        let arguments = helperArguments(pid: getpid(), opener: "/usr/bin/open", target: target, previous: previous,
+    /// with `watch`, run `restorer` to put the previous version back if
+    /// `target` doesn't confirm in time.
+    static func spawnHelper(target: URL, restorer: URL?, handshake: URL, watch: Bool) -> Bool {
+        let arguments = helperArguments(pid: getpid(), opener: "/usr/bin/open", target: target, restorer: restorer,
                                         handshake: handshake, watch: watch, window: launchConfirmationWindow)
         guard spawnDetached("/bin/sh", ["-c", helperScript, "glance-update"] + arguments) else {
             logger.error("Starting the update helper failed")
@@ -484,35 +644,45 @@ enum UpdateInstaller {
         return true
     }
 
-    static func helperArguments(pid: pid_t, opener: String, target: URL, previous: URL, handshake: URL,
+    /// The previous version's executable inside its hidden copy — the same
+    /// build as this running copy, so the same executable name.
+    static func restorer(for pending: PendingUpdateLaunch, executableName: String) -> URL {
+        URL(fileURLWithPath: pending.previousAppPath, isDirectory: true)
+            .appendingPathComponent("Contents/MacOS", isDirectory: true)
+            .appendingPathComponent(executableName)
+    }
+
+    static func helperArguments(pid: pid_t, opener: String, target: URL, restorer: URL?, handshake: URL,
                                 watch: Bool, window: Int) -> [String] {
-        [String(pid), opener, target.path, previous.path, handshake.path, watch ? "1" : "0", String(window),
+        [String(pid), opener, target.path, restorer?.path ?? "", handshake.path, watch ? "1" : "0", String(window),
          restoreArgument]
     }
 
     /// Run by `/bin/sh -c` with the paths as positional parameters — they're
     /// only ever expanded inside double quotes, never parsed as shell code.
-    /// $1 pid to wait for, $2 the `open` tool, $3 app to open, $4 hidden copy
-    /// of the previous version, $5 handshake directory, $6 "1" to watch for
-    /// the launch confirmation, $7 seconds to wait for it, $8 the argument
-    /// that asks the previous version to put itself back.
+    /// $1 pid to wait for, $2 the `open` tool, $3 app to open, $4 the previous
+    /// version's executable in its hidden copy, $5 handshake directory, $6 "1"
+    /// to watch for the launch confirmation, $7 seconds to wait for it, $8 the
+    /// argument that asks the previous version to put itself back.
     ///
     /// It never moves or deletes an app bundle (Glance does all of that, as
-    /// itself): it waits up to two minutes for the pid to exit, opens the app,
-    /// and with $6 waits for $5/confirmed. If that doesn't appear in time, it
-    /// renames $5/pending to $5/rollback — which fails if the new version
-    /// confirmed at the same moment — and only then opens the previous
-    /// version to restore itself. Exits 0 unless it restored (2) or gave up
-    /// waiting for the pid (1).
+    /// itself): it waits up to two minutes for the pid to exit, opens a new
+    /// instance of the app (`-n`: LaunchServices may still list the one that
+    /// just quit; one retry if `open` fails), and with $6 waits for
+    /// $5/confirmed. If that doesn't appear in time, it renames $5/pending to
+    /// $5/rollback — which fails if the new version confirmed at the same
+    /// moment — and only then runs the previous version's executable directly
+    /// (no LaunchServices, which needn't open a hidden app) to restore itself.
+    /// Exits 0 unless it restored (2) or gave up waiting for the pid (1).
     static let helperScript = """
-        pid=$1 opener=$2 target=$3 previous=$4 handshake=$5 watch=$6 window=$7 restore=$8
+        pid=$1 opener=$2 target=$3 restorer=$4 handshake=$5 watch=$6 window=$7 restore=$8
         n=0
         while kill -0 "$pid" 2>/dev/null; do
             n=$((n + 1))
             if [ "$n" -gt 1200 ]; then exit 1; fi
             /bin/sleep 0.1
         done
-        "$opener" "$target"
+        "$opener" -n "$target" || { /bin/sleep 1; "$opener" -n "$target"; }
         if [ "$watch" != 1 ]; then exit 0; fi
         n=0
         while [ ! -e "$handshake/confirmed" ] && [ "$n" -lt $((window * 10)) ]; do
@@ -521,7 +691,7 @@ enum UpdateInstaller {
         done
         if [ -e "$handshake/confirmed" ]; then /bin/rm -rf -- "$handshake"; exit 0; fi
         /bin/mv -- "$handshake/pending" "$handshake/rollback" 2>/dev/null || exit 0
-        "$opener" -n "$previous" --args "$restore"
+        "$restorer" "$restore"
         exit 2
         """
 
@@ -591,6 +761,12 @@ final class BundleLock {
     func lockShared() -> Bool {
         release()
         return lock(LOCK_SH)
+    }
+
+    /// Exclusively, without holding it shared first (the restorer).
+    func lockExclusive() -> Bool {
+        release()
+        return lock(LOCK_EX)
     }
 
     /// Trades the shared lock for an exclusive one. False — holding the shared
