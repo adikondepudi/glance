@@ -185,44 +185,59 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @MainActor
+    private var shownMenuBarIcon: String?
+    private var menuBarIconApplied = false
+
+    private func setMenuBarTitle(_ title: String) {
+        guard statusItem.button?.title != title else { return }
+        statusItem.button?.title = title
+    }
+
     private func updateMenuBarTitle() {
         let style = settings.menuBarStyle
         let iconName = settings.menuBarIcon.rawValue
 
         // Icon visibility (#8, #15)
-        if style == .textOnly || !settings.showMenuBarIcon {
-            statusItem.button?.image = nil
-        } else {
-            let img = NSImage(systemSymbolName: iconName, accessibilityDescription: "glance")
-            img?.size = NSSize(width: 16, height: 16)
-            statusItem.button?.image = img
-            statusItem.button?.imagePosition = .imageLeading
+        // This runs every second; only touch the status item when something
+        // visible changed, since each assignment re-lays out and redraws it.
+        let wantedIcon = (style == .textOnly || !settings.showMenuBarIcon) ? nil : iconName
+        if !menuBarIconApplied || wantedIcon != shownMenuBarIcon {
+            menuBarIconApplied = true
+            shownMenuBarIcon = wantedIcon
+            if let wantedIcon {
+                let img = NSImage(systemSymbolName: wantedIcon, accessibilityDescription: "glance")
+                img?.size = NSSize(width: 16, height: 16)
+                statusItem.button?.image = img
+                statusItem.button?.imagePosition = .imageLeading
+            } else {
+                statusItem.button?.image = nil
+            }
         }
 
         // Text visibility (#15)
         if style == .iconOnly {
-            statusItem.button?.title = ""
+            setMenuBarTitle("")
             return
         }
 
         guard settings.showMenuBarTimer else {
-            statusItem.button?.title = ""
+            setMenuBarTitle("")
             return
         }
 
         switch breakManager.state {
         case .working, .reminding:
-            statusItem.button?.title = " \(breakManager.formattedTimeUntilBreak)"
+            setMenuBarTitle(" \(breakManager.formattedTimeUntilBreak)")
         case .onBreak:
-            statusItem.button?.title = " " + String(localized: "Break", comment: "Menu bar text while a break is in progress")
+            setMenuBarTitle(" " + String(localized: "Break", comment: "Menu bar text while a break is in progress"))
         case .paused:
-            statusItem.button?.title = " " + String(localized: "Paused", comment: "Menu bar text while breaks are paused")
+            setMenuBarTitle(" " + String(localized: "Paused", comment: "Menu bar text while breaks are paused"))
         case .smartPaused(let reason):
-            statusItem.button?.title = " \(reason)"
+            setMenuBarTitle(" \(reason)")
         case .idle:
-            statusItem.button?.title = " " + String(localized: "Idle", comment: "Menu bar text while the user is away")
+            setMenuBarTitle(" " + String(localized: "Idle", comment: "Menu bar text while the user is away"))
         case .outsideSchedule:
-            statusItem.button?.title = " " + String(localized: "Off", comment: "Menu bar text outside scheduled work hours")
+            setMenuBarTitle(" " + String(localized: "Off", comment: "Menu bar text outside scheduled work hours"))
         }
     }
 
