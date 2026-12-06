@@ -588,10 +588,15 @@ enum UpdateInstaller {
     }
 
     /// Whether the helper opened the new version before having the previous
-    /// one put back: false only if it left `unopenedMarker`.
+    /// one put back: false if it left `unopenedMarker`, and when that can't be
+    /// told (the handshake folder is gone or isn't one of ours), so a version
+    /// that may never have run is retried after a while, not skipped for good.
     static func newVersionWasOpened(_ pending: PendingUpdateLaunch) -> Bool {
         let handshake = URL(fileURLWithPath: pending.handshakePath, isDirectory: true)
-        guard handshake.lastPathComponent.hasPrefix(workDirectoryPrefix) else { return true }
+        var isDirectory: ObjCBool = false
+        guard handshake.lastPathComponent.hasPrefix(workDirectoryPrefix),
+              FileManager.default.fileExists(atPath: handshake.path, isDirectory: &isDirectory), isDirectory.boolValue
+        else { return false }
         return !FileManager.default.fileExists(atPath: handshake.appendingPathComponent(unopenedMarker).path)
     }
 

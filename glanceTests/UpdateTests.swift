@@ -282,6 +282,17 @@ final class UpdateTests: XCTestCase {
         XCTAssertTrue(UpdateInstaller.newVersionWasOpened(pending))
         FileManager.default.createFile(atPath: handshake.appendingPathComponent(UpdateInstaller.unopenedMarker).path, contents: nil)
         XCTAssertFalse(UpdateInstaller.newVersionWasOpened(pending))
+
+        // Can't tell (handshake folder gone, or not ours): retried later, not skipped for good.
+        func record(handshakePath: String) -> PendingUpdateLaunch {
+            PendingUpdateLaunch(version: "1.3.1", previousVersion: "1.3.0", appPath: "/Applications/Glance.app",
+                                previousAppPath: "/Applications/.glance-old-1.app", handshakePath: handshakePath)
+        }
+        let missing = scratch.appendingPathComponent(UpdateInstaller.workDirectoryPrefix + "gone").path
+        XCTAssertFalse(UpdateInstaller.newVersionWasOpened(record(handshakePath: missing)))
+        let notOurs = scratch.appendingPathComponent("elsewhere", isDirectory: true)
+        try FileManager.default.createDirectory(at: notOurs, withIntermediateDirectories: true)
+        XCTAssertFalse(UpdateInstaller.newVersionWasOpened(record(handshakePath: notOurs.path)))
     }
 
     /// A build this Mac can't run is never retried on its own (a newer release
