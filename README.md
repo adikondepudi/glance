@@ -17,7 +17,7 @@ Newer versions of Homebrew only install from taps you trust, hence the first lin
 
 ### Direct download
 
-1. Download **Glance.dmg** from [Releases](../../releases/latest)
+1. Download **Glance-X.Y.Z.dmg** (X.Y.Z is the version) from the latest release's Assets on [Releases](../../releases/latest)
 2. Open the DMG and drag Glance to your Applications folder
 3. Launch Glance from Applications
 
