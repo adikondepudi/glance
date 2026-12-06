@@ -78,28 +78,40 @@ unsigned DMG for local testing with `./release.sh --no-upload`.
 **Settings and stats migrations wait for the launch to be confirmed.** A
 new version can still be rolled back in its first couple of minutes, and the
 previous version then reads the same defaults. Run any migration through
-`UpdateManager.afterLaunchConfirmed`, never straight from launch.
+`UpdateManager.afterLaunchConfirmed`, never straight from launch. Such work
+runs only once the launch confirms: at least 10 seconds after a new
+version's first launch, longer if it has to wait out a rollback claim. Until
+then the app (and sync) run on the unmigrated settings, so a migration must
+tolerate the new version running briefly on them.
 
 ### What 1.3.0's updater does with a release
 
 The updater in 1.3.0 (and each later one, for the release after it) installs
 your release unattended, so know how it behaves:
 
-- It installs only the version the release feed offers in that session: a
-  downloaded update installs after a check returns exactly its version, and
-  is deleted as soon as a check returns any other (a newer release, or an
-  older one because yours was turned back into a draft). While GitHub can't
-  be reached, nothing installs.
+- It installs only the version the release feed offers right now: a
+  downloaded update installs only if a check from the last 10 minutes (wall
+  clock, so time asleep counts) returned exactly its version. With an older
+  answer it checks again first (for automatic installs at most once every
+  15 minutes) and installs only from that new answer. A check that returns
+  any other version (a newer release, or an older one because yours was
+  turned back into a draft) deletes the download. While GitHub can't be
+  reached, nothing installs.
 - Downloaded updates wait in `~/Library/Caches/com.glance.app`. A copy that
   went missing or got damaged there is downloaded again, not counted as a
   failure.
-- Before swapping, it refuses a build the Mac can't run (macOS version or
-  architecture), as a failed install that's retried after three days.
+- It refuses a build the Mac can't run (macOS version or architecture),
+  right after unpacking and again before swapping. That version is never
+  tried again on that Mac and no failure is shown; clicking Update opens the
+  release page instead. A newer release is tried as usual.
 - The helper stops a copy that hasn't quit after 20 seconds (SIGKILL), opens
   the new version in the background (`open -n -g`), and logs each step
   (`log show --last 1h --predicate 'process == "logger"' | grep glance-update`).
-  If `open` fails twice it puts the previous version back at once, and that
-  version is retried after three days rather than skipped for good.
+  If `open` fails, it tries again, up to five times over about 30 seconds;
+  a failure while the new version is running anyway counts as opened. If it
+  never opens, the helper puts the previous version back at once (exit 3,
+  an `unopened` marker in the handshake folder), and that version is retried
+  after three days rather than skipped for good.
 - A version that failed and may be retried is tried again as soon as its
   wait is over, without a relaunch.
 
@@ -140,9 +152,12 @@ your release unattended, so know how it behaves:
 
 **If a published release turns out broken,** never replace its DMG. Publish a
 fixed `X.Y.Z+1` as soon as possible. Turning the broken release back into a
-draft stops more copies from updating to it, including copies that already
-downloaded it but haven't installed it yet (they delete it at their next
-check); copies that already have it get the fix as a normal update.
+draft stops installs on any Mac that checks the feed before installing. From
+1.3.0, every install needs an answer from the feed under 10 minutes old
+offering exactly that version, and a Mac that already downloaded it deletes
+it at that check. A Mac that got its answer in the 10 minutes before you
+withdrew the release, or is already mid-install, can still finish. Copies
+that already have it get the fix as a normal update.
 
 ### The update test
 
@@ -216,6 +231,39 @@ every release, the way users get Glance:
    `.glance-old-*.app` is left behind for long; and the broken version isn't
    downloaded or installed again (`defaults read com.glance.app
    updateFailedVersion` names it, with a `retryAfter` far in the future).
+
+### Manual checks for the update manager
+
+The unit tests cover the updater's decisions, not `UpdateManager` wiring
+them together. After changing the update manager, check these by hand with a
+Debug build signed as in the update test (step 1) and `debugUpdateFeedURL`
+pointing at a local feed. To get a staged copy, let an automatic install
+download while you keep using the Mac, then quit Glance: the copy waits in
+`~/Library/Caches/com.glance.app` (`defaults read com.glance.app
+updateStagedVersion`). Watch `log stream --predicate 'subsystem ==
+"com.glance.app"'`, and for the helper `log show --last 1h --predicate
+'process == "logger"' | grep glance-update`.
+
+- Relaunch with a staged copy and the feed offering (a) the same version:
+  it installs shortly after launch; (b) nothing (server stopped): no install,
+  and it asks the feed again every 15 minutes; (c) an older version: the
+  staged copy is deleted and nothing installs.
+- Delete the staged copy's `glance-update.*` folder while Glance runs, then
+  leave the Mac idle for a quiet moment: it downloads again once and
+  installs, with no failure shown.
+- With a staged copy waiting, change the feed to an older version and put
+  the Mac to sleep at once for more than 10 minutes. On waking, nothing
+  installs before a fresh check, and that check deletes the staged copy.
+- An `open` that fails: build the old side with `opener: "/usr/bin/false"`
+  in `UpdateInstaller.spawnHelper` (never commit this). After about 30
+  seconds the previous version is back; the helper logs "Opening Glance
+  failed 5 times" and "Putting the previous version back" (it exits 3), the
+  handshake folder holds an `unopened` marker, and `updateFailedVersion` has
+  a `retryAfter` three days out.
+- A build of the release with `LSMinimumSystemVersion` above this macOS
+  (edit its Info.plist before signing): refused before the swap, with no
+  failure shown, and `updateFailedVersion` names it with a `retryAfter` far
+  in the future. Update opens the release page.
 
 ### Accepted trade-offs
 

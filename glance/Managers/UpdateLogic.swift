@@ -255,11 +255,34 @@ enum UpdateRetryPolicy {
 
     /// What to remember after `version` failed: nothing for a download that
     /// didn't finish (the next check tries again); for a failed check or
-    /// install, wait `retryDelay`.
+    /// install, wait `retryDelay`; a build this Mac can't run is never tried
+    /// again on its own (a newer release is checked afresh).
     static func memory(after failure: UpdateFailure, of version: SemanticVersion, now: Date) -> FailedUpdate? {
         switch failure {
         case .download: return nil
         case .verification, .install: return FailedUpdate(version: version.description, retryAfter: now + retryDelay)
+        case .incompatible: return FailedUpdate(version: version.description, retryAfter: .distantFuture)
+        }
+    }
+
+    enum FailureOutcome: Equatable {
+        /// Back to idle with nothing shown: a later check (or newer release)
+        /// tries again, if `memory(after:of:now:)` allows.
+        case quiet
+        /// Show the failure, with the release page as the way forward.
+        case show
+        /// Open the release page instead of showing a failure.
+        case openReleasePage
+    }
+
+    /// What the user sees after `failure`: a background download that didn't
+    /// finish or a build this Mac can't run shows nothing; Update on a build
+    /// this Mac can't run opens the release page (which says what it needs).
+    static func outcome(of failure: UpdateFailure, userInitiated: Bool) -> FailureOutcome {
+        switch failure {
+        case .incompatible: return userInitiated ? .openReleasePage : .quiet
+        case .download: return userInitiated ? .show : .quiet
+        case .verification, .install: return .show
         }
     }
 
@@ -486,6 +509,47 @@ enum UpdateInstallTiming {
     static func stagedUpdateDecision(staged: SemanticVersion, feedLatest: SemanticVersion?) -> StagedUpdateDecision {
         guard let feedLatest else { return .wait }
         return feedLatest == staged ? .install : .discard
+    }
+
+    /// How long the feed's answer may stand behind an install. Wall-clock
+    /// time, so a Mac that slept through a withdrawal asks again on waking.
+    static let feedAnswerLifetime: TimeInterval = 10 * 60
+    /// At most one check before an automatic install this often.
+    static let checkBeforeInstallInterval: TimeInterval = 15 * 60
+
+    /// Whether the last successful check (at `answeredAt`) is recent enough
+    /// to install from. No answer, or one from the future (the clock moved
+    /// back), is stale.
+    static func isFeedAnswerFresh(answeredAt: Date?, now: Date) -> Bool {
+        guard let answeredAt else { return false }
+        let age = now.timeIntervalSince(answeredAt)
+        return age >= 0 && age <= feedAnswerLifetime
+    }
+
+    enum InstallGate: Equatable {
+        /// A fresh answer offers exactly this version.
+        case install
+        /// The answer is stale: check the feed, and install only from that.
+        case checkFirst
+        /// Don't install now: a fresh answer offers another version, or a
+        /// check before an automatic install ran too recently.
+        case wait
+    }
+
+    /// Whether a staged update installs now. It needs a fresh feed answer
+    /// offering exactly its version; with a stale one it checks first — on
+    /// Update every time, for an automatic install at most once per
+    /// `checkBeforeInstallInterval` (`lastCheckBeforeInstall`; one from the
+    /// future doesn't hold a check back). A failed check refreshes nothing.
+    static func installGate(staged: SemanticVersion, feedLatest: SemanticVersion?, answeredAt: Date?,
+                            lastCheckBeforeInstall: Date?, userInitiated: Bool, now: Date) -> InstallGate {
+        if isFeedAnswerFresh(answeredAt: answeredAt, now: now) {
+            return stagedUpdateDecision(staged: staged, feedLatest: feedLatest) == .install ? .install : .wait
+        }
+        if userInitiated { return .checkFirst }
+        guard let lastCheckBeforeInstall else { return .checkFirst }
+        let since = now.timeIntervalSince(lastCheckBeforeInstall)
+        return since < 0 || since >= checkBeforeInstallInterval ? .checkFirst : .wait
     }
 
     /// Whether a downloaded update may install (and relaunch Glance) now:

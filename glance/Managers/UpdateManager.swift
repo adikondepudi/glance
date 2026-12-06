@@ -24,10 +24,11 @@ enum UpdateInstallState: Equatable {
 /// Checks GitHub for a newer release and installs it: on Update, or — with
 /// "Install updates automatically" (on by default) — in the background,
 /// swapping the app at a quiet moment, or right after Glance starts if it quit
-/// with an update downloaded. Only the version the release feed offers in this
-/// session installs: a staged update the feed no longer offers (a newer
-/// release, or this one withdrawn) is deleted, and while the feed can't be
-/// reached nothing installs. Every install is watched: a new version that doesn't
+/// with an update downloaded. Only the version a recent check of the release
+/// feed offers installs (see `UpdateInstallTiming.installGate`): an older
+/// answer is checked again first, a staged update the feed no longer offers
+/// (a newer release, or this one withdrawn) is deleted, and while the feed
+/// can't be reached nothing installs. Every install is watched: a new version that doesn't
 /// start is replaced by the previous one. Only a copy signed with a Developer
 /// ID, in a folder the user can write to, updates itself; anything else (or
 /// any failure) falls back to opening the release page. See `UpdateInstaller`
@@ -66,8 +67,16 @@ class UpdateManager: ObservableObject {
     private let afterConfirmation = LaunchConfirmationQueue()
     /// The latest version the release feed returned at the last successful
     /// check this session; nil before one. A staged update installs only if
-    /// it's exactly this version.
+    /// it's exactly this version, and the answer is fresh.
     private var feedVersion: SemanticVersion?
+    /// When that check answered: wall-clock time, so it ages through sleep.
+    private var feedAnsweredAt: Date?
+    /// When the last check before an install started (see `checkBeforeInstall`).
+    private var lastCheckBeforeInstall: Date?
+    private var checkingBeforeInstall = false
+    /// A version this Mac can't run, found this session: Update opens its
+    /// release page rather than downloading it again.
+    private var incompatibleVersion: SemanticVersion?
     /// A staged update from before the last quit installs as soon as the
     /// first check after launch confirms it.
     private var installAtLaunch = false
@@ -179,6 +188,7 @@ class UpdateManager: ObservableObject {
             return
         }
         feedVersion = release.version
+        feedAnsweredAt = Date()
         feedRetryTimer?.invalidate()
         feedRetryTimer = nil
         releaseURL = release.pageURL ?? UpdateFeed.fallbackReleasePage
@@ -258,7 +268,7 @@ class UpdateManager: ObservableObject {
     /// update is downloaded and verified. Opens the release page instead if
     /// this copy can't update itself. `onFailure` runs if it fails.
     func updateNow(onFailure: ((UpdateFailure) -> Void)? = nil) {
-        guard canInstallInPlace, latestRelease != nil else {
+        guard canInstallInPlace, let release = latestRelease, release.version != incompatibleVersion else {
             openReleasePage()
             return
         }
@@ -403,10 +413,19 @@ class UpdateManager: ObservableObject {
     /// watches the new version start, and quits. If anything fails first,
     /// nothing has changed and the user sees why.
     private func installStaged() {
-        guard !handedOff, let staged, let teamID,
-              // Only the release the feed offers this session.
-              UpdateInstallTiming.stagedUpdateDecision(staged: staged.version, feedLatest: feedVersion) == .install
-        else { return }
+        guard !handedOff, installState == .ready, let staged, let teamID else { return }
+        // Only the release a fresh answer from the feed offers.
+        switch UpdateInstallTiming.installGate(staged: staged.version, feedLatest: feedVersion,
+                                               answeredAt: feedAnsweredAt, lastCheckBeforeInstall: lastCheckBeforeInstall,
+                                               userInitiated: installWhenReady, now: Date()) {
+        case .install:
+            break
+        case .checkFirst:
+            checkBeforeInstall()
+            return
+        case .wait:
+            return
+        }
         let lock = bundleLock ?? BundleLock(bundleURL: Bundle.main.bundleURL)
         bundleLock = lock
         guard lock.upgradeToExclusive() else {
@@ -461,6 +480,38 @@ class UpdateManager: ObservableObject {
         }
     }
 
+    /// The feed's answer is too old to install from: ask again, and install
+    /// only from the new answer — Update right away, an automatic install at
+    /// the next quiet moment (`installIfQuiet` looks again now). A check that
+    /// fails leaves nothing to install from: Update fails, an automatic
+    /// install waits for its next allowed check.
+    private func checkBeforeInstall() {
+        guard !checkingBeforeInstall else { return }
+        checkingBeforeInstall = true
+        lastCheckBeforeInstall = Date()
+        checkForUpdates(silent: !installWhenReady) { [weak self] result in
+            guard let self else { return }
+            self.checkingBeforeInstall = false
+            switch self.installState {
+            case .ready where self.installWhenReady:
+                if result == .error {
+                    self.fail(.download, remember: false)
+                } else {
+                    self.installStaged()
+                }
+            case .ready:
+                if result != .error { self.installIfQuiet() }
+            case .idle where self.installWhenReady && self.prepareTask == nil:
+                // The feed moved on and the staged copy went: Update is the
+                // user's to click again for whatever it offers now.
+                self.installWhenReady = false
+                self.failureHandler = nil
+            default:
+                break
+            }
+        }
+    }
+
     /// The staged copy went missing or got damaged before it could install:
     /// download it again, without counting a failure — once per session; a
     /// second time does count, as a failed install.
@@ -486,16 +537,23 @@ class UpdateManager: ObservableObject {
         stopQuietMomentTimer()
         discardStaged()
         if shouldRemember, let attemptVersion { remember(failure, of: attemptVersion) }
-        if failure == .download && !userInitiated {
+        if failure == .incompatible { incompatibleVersion = attemptVersion }
+        let handler = failureHandler
+        failureHandler = nil
+        switch UpdateRetryPolicy.outcome(of: failure, userInitiated: userInitiated) {
+        case .quiet:
             // Offline, or only an expensive or Low Data network: the next
-            // check tries again, quietly.
+            // check tries again, quietly. A build this Mac can't run waits
+            // for a newer release.
             installState = .idle
-        } else {
+        case .openReleasePage:
+            installState = .idle
+            openReleasePage()
+        case .show:
             failedVersion = attemptVersion
             installState = .failed(failure)
+            handler?(failure)
         }
-        failureHandler?(failure)
-        failureHandler = nil
     }
 
     private func remember(_ failure: UpdateFailure, of version: SemanticVersion) {
