@@ -24,7 +24,12 @@ class BreakManager: ObservableObject {
     @Published var currentBreakDuration: Int = 0
     @Published var shortBreakCount: Int = 0
     @Published var totalScreenTime: TimeInterval = 0
-    @Published var isPausedByUser: Bool = false
+    /// True while the user has paused breaks. Derived from `state` rather than
+    /// stored, so every way out of `.paused` (Resume, starting a break from the
+    /// context menu / shortcut / Start Break intent, a timer reset) clears it.
+    /// A stored flag used to stay true after those, leaving the menu showing a
+    /// Resume button that did nothing and Smart Pause disabled.
+    var isPausedByUser: Bool { state == .paused }
     @Published var currentMessage: String = ""
     @Published var isMovementBreak: Bool = false
     @Published var secondsSinceLastBreak: Int = 0
@@ -535,7 +540,6 @@ class BreakManager: ObservableObject {
         pauseResumeTimer = nil
         workTimer?.invalidate()
         breakTimer?.invalidate()
-        isPausedByUser = true
         state = .paused
         NotificationCenter.default.post(name: .dismissBreakOverlay, object: nil)
         NotificationCenter.default.post(name: .dismissBreakReminder, object: nil)
@@ -570,7 +574,6 @@ class BreakManager: ObservableObject {
         guard state == .paused else { return }
         pauseResumeTimer?.invalidate()
         pauseResumeTimer = nil
-        isPausedByUser = false
         secondsUntilBreak = max(secondsUntilBreak, settings.smartPauseCooldown)
         rearmReminderIfBeyondLeadTime(for: secondsUntilBreak)
         state = .working
@@ -1063,7 +1066,6 @@ class BreakManager: ObservableObject {
 
         typingDelayRetries = 0
         wasSmartPaused = false
-        isPausedByUser = false
         isMovementBreak = false
         breaksSkippedCount = 0
         postponeCountToday = 0

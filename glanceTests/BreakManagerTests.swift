@@ -325,6 +325,42 @@ final class BreakManagerTests: XCTestCase {
         XCTAssertEqual(bm.secondsUntilBreak, settings.smartPauseCooldown, "should be floored at the cooldown instead of resuming with almost no time left, same as resumeFromSmartPause()")
     }
 
+    // MARK: - leaving a pause any other way than Resume
+
+    /// The context menu's "Start Break", ⌘⇧B / ⌘⇧L and the Start Break intent
+    /// all stay available while paused, and the Reset Timer intent can run at
+    /// any time. Each leaves `.paused` without going through `resumeByUser()`,
+    /// so the paused flag must not outlive the paused state — otherwise the
+    /// menu keeps offering a Resume button that no-ops (it requires `.paused`).
+    func testStartingABreakWhilePausedEndsThePause() {
+        settings.shortBreakInterval = 10
+        settings.shortBreakDuration = 20
+        bm.resetForTesting()
+
+        bm.pauseByUser()
+        XCTAssertTrue(bm.isPausedByUser)
+
+        bm.startBreakNow()
+        XCTAssertEqual(bm.state, .onBreak(isLong: false))
+        XCTAssertFalse(bm.isPausedByUser, "starting a break ends the pause")
+
+        for _ in 0..<20 { bm.breakTick() }
+        XCTAssertEqual(bm.state, .working)
+        XCTAssertFalse(bm.isPausedByUser, "after the break we're working, not paused")
+
+        bm.pauseByUser()
+        bm.resetWorkTimer() // Reset Timer intent while paused
+        XCTAssertEqual(bm.state, .working)
+        XCTAssertFalse(bm.isPausedByUser, "a timer reset ends the pause too")
+
+        // Pause/resume still works normally afterward.
+        bm.pauseByUser()
+        XCTAssertTrue(bm.isPausedByUser)
+        bm.resumeByUser()
+        XCTAssertEqual(bm.state, .working)
+        XCTAssertFalse(bm.isPausedByUser)
+    }
+
     // MARK: - smart pause resume, floored at cooldown
 
     func testSmartPauseResumeKeepsRemainingTimeWhenAboveCooldown() {
