@@ -72,13 +72,24 @@ final class SyncPairingTests: XCTestCase {
         coordinator.peers.first { $0.id == id }
     }
 
-    /// A asks B, B's user accepts: both now show the code. Returns it.
+    /// Lets the prompts on screen start taking answers.
+    private func waitForArming(_ coordinators: SyncCoordinator...) {
+        for _ in 0..<SyncCoordinator.pairingArmTicks {
+            for coordinator in coordinators { coordinator.syncTick() }
+            network.pump()
+        }
+    }
+
+    /// A asks B, B's user accepts: both now show the code, ready for
+    /// Codes Match. Returns it.
     private func requestAndAccept(_ a: SyncCoordinator, _ b: SyncCoordinator) -> String? {
         a.pair(with: idB)
         network.pump()
         XCTAssertEqual(b.pairing?.phase, .incomingRequest)
+        waitForArming(a, b)
         b.acceptPairingRequest()
         network.pump()
+        waitForArming(a, b)
         return a.pairing?.code
     }
 
@@ -140,6 +151,7 @@ final class SyncPairingTests: XCTestCase {
         XCTAssertEqual(a.pairing, SyncPairingState(peer: idB, peerName: "Studio iMac", role: .initiator, phase: .waitingForPeer))
         XCTAssertEqual(b.pairing, SyncPairingState(peer: idA, peerName: "MacBook Pro", role: .responder, phase: .incomingRequest))
 
+        waitForArming(a, b)
         b.acceptPairingRequest()
         network.pump()
         let code = try XCTUnwrap(a.pairing?.code)
@@ -147,6 +159,7 @@ final class SyncPairingTests: XCTestCase {
         XCTAssertEqual(a.pairing?.phase, .comparing(code: code))
         XCTAssertEqual(b.pairing?.phase, .comparing(code: code), "both Macs show the same code")
 
+        waitForArming(a, b)
         a.confirmPairingCode()
         network.pump()
         XCTAssertEqual(a.pairing?.phase, .waitingForPeerConfirmation(code: code))
@@ -245,7 +258,8 @@ final class SyncPairingTests: XCTestCase {
         a.confirmPairingCode()
         network.pump()
 
-        tick(a, b, times: SyncCoordinator.pairingTimeoutTicks - 1)
+        // The deadline counts from the request; arming took some of it.
+        tick(a, b, times: SyncCoordinator.pairingTimeoutTicks - 2 * SyncCoordinator.pairingArmTicks - 1)
         XCTAssertEqual(b.pairing?.phase, .comparing(code: a.pairing!.code!))
         tick(a, b)
         XCTAssertEqual(a.pairing?.phase, .failed(.timedOut))
@@ -262,6 +276,7 @@ final class SyncPairingTests: XCTestCase {
         let (a, b) = nearbyPair()
         a.pair(with: idB)
         network.pump()
+        waitForArming(a, b)
         b.acceptPairingRequest()
         // A's real reveal is lost; something else answers in its place.
         network.setBlackhole(from: idA, to: idB, true)
@@ -301,6 +316,141 @@ final class SyncPairingTests: XCTestCase {
         XCTAssertEqual(a.pairing?.phase, .failed(.connectionLost))
         XCTAssertEqual(b.pairing?.phase, .failed(.connectionLost))
         assertNothingStored()
+    }
+
+    // MARK: - Prompt safety
+
+    func testAnswersOnlyCountOnceThePromptIsArmed() {
+        let (a, b) = nearbyPair()
+        a.pair(with: idB)
+        network.pump()
+        XCTAssertEqual(b.pairing?.canRespond, false)
+        b.acceptPairingRequest()  // a Return meant for another app
+        network.pump()
+        XCTAssertEqual(b.pairing?.phase, .incomingRequest, "too soon: ignored")
+        tick(a, b, times: SyncCoordinator.pairingArmTicks - 1)
+        b.acceptPairingRequest()
+        XCTAssertEqual(b.pairing?.phase, .incomingRequest)
+
+        tick(a, b)
+        XCTAssertEqual(b.pairing?.canRespond, true)
+        b.acceptPairingRequest()
+        network.pump()
+        let code = a.pairing?.code
+        XCTAssertNotNil(code)
+        XCTAssertEqual(a.pairing?.canRespond, false, "the code re-arms")
+        a.confirmPairingCode()
+        network.pump()
+        XCTAssertEqual(a.pairing?.phase, .comparing(code: code!), "too soon: ignored")
+
+        tick(a, b, times: SyncCoordinator.pairingArmTicks)
+        a.confirmPairingCode()
+        XCTAssertEqual(a.pairing?.phase, .waitingForPeerConfirmation(code: code!))
+    }
+
+    func testRequestsNobodyAnsweredBackOff() {
+        let (a, b) = nearbyPair()
+        // Withdrawn before anyone on B answered.
+        a.pair(with: idB)
+        network.pump()
+        a.cancelPairing()
+        network.pump()
+        XCTAssertNil(b.pairing)
+
+        tick(a, b, times: SyncCoordinator.pairingPromptIntervalTicks)
+        a.pair(with: idB)
+        network.pump()
+        XCTAssertNil(b.pairing, "cooling down")
+        XCTAssertEqual(a.pairing?.phase, .failed(.declined))
+        a.cancelPairing()
+
+        tick(a, b, times: SyncCoordinator.pairingCooldownTicks)
+        a.pair(with: idB)
+        network.pump()
+        XCTAssertEqual(b.pairing?.phase, .incomingRequest)
+
+        // Lost before anyone answered: the next cooldown is twice as long.
+        network.setLinkDown(idA, idB, true)
+        network.pump()
+        XCTAssertNil(b.pairing)
+        network.setLinkDown(idA, idB, false)
+        network.advance(by: 1)
+        network.pump()
+        a.cancelPairing()
+        tick(a, b, times: SyncCoordinator.pairingCooldownTicks)
+        a.pair(with: idB)
+        network.pump()
+        XCTAssertNil(b.pairing, "still cooling down after 30 s")
+        a.cancelPairing()
+        tick(a, b, times: SyncCoordinator.pairingCooldownTicks)
+        a.pair(with: idB)
+        network.pump()
+        XCTAssertEqual(b.pairing?.phase, .incomingRequest, "after 60 s")
+        assertNothingStored()
+    }
+
+    func testAMacClaimingAPairedIDCantPairAgainFromThere() throws {
+        let (first, b) = nearbyPair()
+        var a = first
+        pairAB(a, b)
+        let original = try XCTUnwrap(key(idB, for: idA))
+
+        // Something now answers as A without A's key (or A lost it) and asks
+        // to pair: B never offers that, and its pairing stays as it was.
+        a.stop()
+        network.pump()
+        stores[idA] = SyncTestStores()
+        a = makeCoordinator(idA, name: "MacBook Pro")
+        a.start()
+        network.pump()
+        XCTAssertEqual(peer(idA, in: b)?.status, .needsPairing)
+        tick(a, b, times: SyncCoordinator.pairingPromptIntervalTicks)
+        a.pair(with: idB)
+        network.pump()
+        XCTAssertNil(b.pairing, "no prompt on B")
+        XCTAssertEqual(a.pairing?.phase, .failed(.declined))
+        XCTAssertEqual(key(idB, for: idA), original)
+        a.cancelPairing()
+
+        // B's own user can still repair it from B.
+        XCTAssertTrue(b.canPair(with: idA))
+        b.pair(with: idA)
+        network.pump()
+        waitForArming(a, b)
+        a.acceptPairingRequest()
+        network.pump()
+        waitForArming(a, b)
+        a.confirmPairingCode()
+        b.confirmPairingCode()
+        network.pump()
+        XCTAssertTrue(a.isTrusted(idB))
+        XCTAssertNotEqual(key(idB, for: idA), original, "replaced, because B's user chose to")
+        XCTAssertEqual(key(idB, for: idA), key(idA, for: idB))
+    }
+
+    func testIncomingRequestsNotifyInsteadOfTakingFocus() {
+        var posted: [(id: String, title: String)] = []
+        var removed: [String] = []
+        let prompter = SyncPairingPrompter(post: { id, title, _ in posted.append((id, title)) },
+                                           remove: { removed.append($0) })
+        let (a, b) = nearbyPair()
+
+        a.pair(with: idB)
+        network.pump()
+        prompter.update(a.pairing)
+        XCTAssertTrue(posted.isEmpty, "the Mac that asked gets no notification")
+        prompter.update(b.pairing)
+        prompter.update(b.pairing)
+        XCTAssertEqual(posted.map(\.title), ["“MacBook Pro” wants to sync with this Mac"], "once per request")
+        let id = posted[0].id
+
+        waitForArming(a, b)
+        b.acceptPairingRequest()
+        prompter.update(b.pairing)
+        XCTAssertEqual(removed, [id], "withdrawn once answered")
+        prompter.update(nil)
+        XCTAssertEqual(posted.count, 1)
+        XCTAssertEqual(removed, [id])
     }
 
     // MARK: - After pairing

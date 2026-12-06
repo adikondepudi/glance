@@ -291,6 +291,9 @@ struct SyncPairingState: Equatable {
     var peerName: String
     let role: SyncPairingRole
     var phase: Phase
+    /// Whether Pair or Codes Match work yet: false for the first moments
+    /// after each appears (`SyncCoordinator.pairingArmTicks`).
+    var canRespond = false
 
     var code: String? {
         switch phase {
