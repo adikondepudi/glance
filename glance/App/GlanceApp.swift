@@ -290,6 +290,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             if popover.isShown {
                 closePopover()
             } else {
+                // Under Reduce Motion the popover appears without its zoom.
+                popover.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
                 popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
                 popover.contentViewController?.view.window?.makeKey()
                 startClickMonitor()
@@ -324,6 +326,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(self, selector: #selector(handleDismissPopover), name: .dismissPopover, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleShowBreakOverlay(_:)), name: .showBreakOverlay, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleDismissBreakOverlay), name: .dismissBreakOverlay, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleBreakCountdownFinished), name: .breakCountdownFinished, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleShowBreakReminder), name: .showBreakReminder, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleDismissBreakReminder), name: .dismissBreakReminder, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleShowWindDown), name: .showWindDownOverlay, object: nil)
@@ -338,7 +341,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func handleShowBreakOverlay(_ notification: Notification) {
         DispatchQueue.main.async { [weak self] in
             self?.showBreakOverlay()
+            self?.announceBreakStarted()
         }
+    }
+
+    private func announceBreakStarted() {
+        guard case .onBreak(let isLong) = breakManager.state else { return }
+        let kind = breakManager.isMovementBreak ? "Movement break" : (isLong ? "Long break" : "Break")
+        let duration = Accessibility.spokenDuration(breakManager.currentBreakDuration)
+        Accessibility.announce("\(kind) started, \(duration). \(breakManager.currentMessage)")
     }
 
     @objc private func handleDismissBreakOverlay() {
@@ -347,9 +358,29 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    @objc private func handleBreakCountdownFinished() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            guard self.breakManager.isAwaitingBackToWork else {
+                Accessibility.announce("Break's over.")
+                return
+            }
+            Accessibility.announce("Break's over. Press Return to get back to work.")
+            // The finished overlay waits for "Back to work" — make sure it has
+            // the keyboard so Return reaches it even if another app was
+            // activated mid-break.
+            guard let window = self.breakWindowControllers.first?.window else { return }
+            NSApp.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
+        }
+    }
+
     @objc private func handleShowBreakReminder() {
         DispatchQueue.main.async { [weak self] in
-            self?.showReminderWindow()
+            guard let self else { return }
+            self.showReminderWindow()
+            let kind = self.breakManager.nextBreakIsLong ? "Long break" : "Break"
+            Accessibility.announce("\(kind) in \(Accessibility.spokenDuration(self.breakManager.secondsUntilBreak)).")
         }
     }
 

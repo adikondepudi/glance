@@ -165,6 +165,10 @@ class AppSettings: ObservableObject {
     @AppStorage("allowEarlyEnd") var allowEarlyEnd: Bool = true
     @AppStorage("earlyEndThreshold") var earlyEndThreshold: Double = 0.7 // 70% through
     @AppStorage("lockOnBreak") var lockOnBreak: Bool = false
+    /// When a break's countdown ends, keep the overlay up with a "Back to
+    /// work" button instead of dismissing it; the work countdown starts when
+    /// the user ends the break.
+    @AppStorage("keepBreakUntilEnded") var keepBreakUntilEnded: Bool = false
     @AppStorage("lockOnBreakModeRaw") var lockOnBreakModeRaw: String = LockOnBreakMode.all.rawValue
     var lockOnBreakMode: LockOnBreakMode {
         get { LockOnBreakMode(rawValue: lockOnBreakModeRaw) ?? .all }

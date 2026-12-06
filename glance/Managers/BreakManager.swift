@@ -18,7 +18,15 @@ enum BreakState: Equatable {
 class BreakManager: ObservableObject {
     static let shared = BreakManager()
 
-    @Published var state: BreakState = .working
+    @Published var state: BreakState = .working {
+        didSet {
+            // Leaving a break by any route (back to work, pause, reset) ends
+            // any wait on a finished one.
+            if case .onBreak = state { return }
+            isAwaitingBackToWork = false
+            breakCountdownFinishedAt = nil
+        }
+    }
     @Published var secondsUntilBreak: Int = 0
     @Published var secondsIntoBreak: Int = 0
     @Published var currentBreakDuration: Int = 0
@@ -43,6 +51,11 @@ class BreakManager: ObservableObject {
     /// The user chose "Make it quick" for the upcoming long break, so it runs
     /// as a short one. Cleared whenever a fresh countdown starts.
     @Published private(set) var nextBreakDowngraded = false
+    /// The break's countdown has finished but "Keep the break up until I end
+    /// it" is on, so the overlay waits for "Back to work". The break already
+    /// counts as completed — see `breakCountdownDidFinish(isLong:)`. Cleared
+    /// whenever the state leaves `.onBreak`.
+    @Published private(set) var isAwaitingBackToWork = false
 
     private let settings = AppSettings.shared
     private let smartPause = SmartPauseManager.shared
@@ -78,6 +91,9 @@ class BreakManager: ObservableObject {
     private var currentBreakIsDowngraded = false
     /// When the current stretch away from the Mac (idle or sleep) began.
     private var awayStartedAt: Date?
+    /// When the running break's countdown finished, while the overlay waits
+    /// for "Back to work".
+    private var breakCountdownFinishedAt: Date?
 
     private init() {
         // Snapshot current settings so we can detect changes
@@ -306,6 +322,8 @@ class BreakManager: ObservableObject {
         currentBreakDuration = duration
         secondsIntoBreak = 0
         currentBreakIsDowngraded = false
+        isAwaitingBackToWork = false
+        breakCountdownFinishedAt = nil
         isMovementBreak = isLong && settings.movementBreaksEnabled
         state = .onBreak(isLong: isLong)
 
@@ -346,11 +364,45 @@ class BreakManager: ObservableObject {
     }
 
     private func breakTimerTick(isLong: Bool) {
+        guard !isAwaitingBackToWork else { return }
         secondsIntoBreak += 1
 
         if secondsIntoBreak >= currentBreakDuration {
-            endBreak(isLong: isLong)
+            breakCountdownDidFinish(isLong: isLong)
         }
+    }
+
+    /// The break's countdown ran out (or "Make it quick" trimmed it to
+    /// nothing). Normally that ends the break. With "Keep the break up until
+    /// I end it", the break is counted as completed right here — stats,
+    /// cadence, pomodoro cycle, movement verification and the end sound all
+    /// happen exactly once, at countdown end, just as they would without the
+    /// setting — but the overlay stays up until `backToWork()`, and only then
+    /// does the work countdown start.
+    ///
+    /// While it waits the state stays `.onBreak`, so idle detection and
+    /// sleep handling (which only act on `.working`/`.reminding`) leave it
+    /// alone: coming back from lunch or waking the Mac still shows the
+    /// finished overlay rather than silently restarting the countdown, which
+    /// is the whole point of the setting. Nothing ticks while it waits, so
+    /// nothing can be counted twice.
+    private func breakCountdownDidFinish(isLong: Bool) {
+        defer { NotificationCenter.default.post(name: .breakCountdownFinished, object: nil) }
+        guard settings.keepBreakUntilEnded else {
+            endBreak(isLong: isLong)
+            return
+        }
+        breakTimer?.invalidate()
+        recordBreakCompletion(isLong: isLong, wasSkipped: false)
+        breakCountdownFinishedAt = Date()
+        isAwaitingBackToWork = true
+    }
+
+    /// "Back to work" on a finished break: ends it and starts the work
+    /// countdown now.
+    func backToWork() {
+        guard isAwaitingBackToWork, case .onBreak(let isLong) = state else { return }
+        endBreak(isLong: isLong)
     }
 
     /// Ends the current break.
@@ -362,9 +414,51 @@ class BreakManager: ObservableObject {
     ///   identical effects on the consecutive-skip streak, so a skip-driven end
     ///   must NOT clear `breaksSkippedCount` the way a genuinely completed
     ///   break does.
+    ///
+    /// On a finished break waiting for "Back to work" the completion was
+    /// already recorded, so this only leaves the break.
     func endBreak(isLong: Bool, wasSkipped: Bool = false) {
         breakTimer?.invalidate()
 
+        if isAwaitingBackToWork {
+            creditLingeringOnFinishedBreak()
+        } else {
+            recordBreakCompletion(isLong: isLong, wasSkipped: wasSkipped)
+        }
+
+        let trigger: AutomationAction.AutomationTrigger = isLong ? .longBreakEnd : .breakEnd
+        automation.runAutomations(for: trigger)
+
+        // Sync a Focus mode across devices (no-op unless enabled in Settings)
+        focusBridge.breakDidEnd()
+
+        // Reset wellness timers after break if enabled
+        if settings.resetWellnessAfterBreak {
+            WellnessManager.shared.resetTimers()
+        }
+
+        NotificationCenter.default.post(name: .dismissBreakOverlay, object: nil)
+        resetWorkTimer()
+    }
+
+    /// Lingering on a finished break is time away too: if the countdown plus
+    /// the wait reaches a long break's length, it counts as one — the same
+    /// rule `returnFromAway()` applies to idle and sleep, which can't fire
+    /// while the overlay is up.
+    private func creditLingeringOnFinishedBreak() {
+        guard let finishedAt = breakCountdownFinishedAt,
+              settings.timerMode == .interval, settings.longBreakEnabled else { return }
+        let timeAway = TimeInterval(secondsIntoBreak) + Date().timeIntervalSince(finishedAt)
+        if timeAway >= TimeInterval(settings.longBreakDuration) {
+            breaksSinceLongBreak = 0
+        }
+    }
+
+    /// Everything that makes a break count: the end sound, counters, the
+    /// long-break cadence, pomodoro cycle, stats and movement verification.
+    /// Runs exactly once per break — from `endBreak` or, when the overlay is
+    /// kept up, from `breakCountdownDidFinish`.
+    private func recordBreakCompletion(isLong: Bool, wasSkipped: Bool) {
         // Per-break-type sounds
         if settings.soundSettingsMigrated {
             let shouldPlay = isLong ? settings.playSoundLongBreakEnd : settings.playSoundShortBreakEnd
@@ -375,12 +469,6 @@ class BreakManager: ObservableObject {
         } else if settings.playSoundOnBreakEnd {
             sound.playBreakSound()
         }
-
-        let trigger: AutomationAction.AutomationTrigger = isLong ? .longBreakEnd : .breakEnd
-        automation.runAutomations(for: trigger)
-
-        // Sync a Focus mode across devices (no-op unless enabled in Settings)
-        focusBridge.breakDidEnd()
 
         // A skip isn't a break taken: `shortBreakCount` is "Breaks taken" and is
         // restored from the completed count at launch. The long-break cadence
@@ -412,18 +500,10 @@ class BreakManager: ObservableObject {
         isMovementBreak = false
 
         // Reset consecutive skip counter on a genuinely completed break — but
-        // not when this end was itself a skip (see the `wasSkipped` doc above).
+        // not when this end was itself a skip (see `endBreak`'s `wasSkipped` doc).
         if !wasSkipped {
             breaksSkippedCount = 0
         }
-
-        // Reset wellness timers after break if enabled
-        if settings.resetWellnessAfterBreak {
-            WellnessManager.shared.resetTimers()
-        }
-
-        NotificationCenter.default.post(name: .dismissBreakOverlay, object: nil)
-        resetWorkTimer()
     }
 
     // MARK: - User Actions
@@ -445,6 +525,11 @@ class BreakManager: ObservableObject {
 
     func skipCurrentBreak() {
         guard case .onBreak(let isLong) = state else { return }
+        // A finished break isn't skipped, and even hardcore lets you leave it.
+        if isAwaitingBackToWork {
+            backToWork()
+            return
+        }
         if settings.skipDifficulty == .hardcore { return }
         breaksSkippedCount += 1
         stats.recordBreakSkipped()
@@ -525,7 +610,8 @@ class BreakManager: ObservableObject {
 
     /// Whether the running break is a long one that can still be shortened.
     var canMakeCurrentBreakQuick: Bool {
-        guard canMakeBreaksQuick, case .onBreak(isLong: true) = state else { return false }
+        guard canMakeBreaksQuick, !isAwaitingBackToWork,
+              case .onBreak(isLong: true) = state else { return false }
         return currentBreakDuration > shortBreakSecondsForCurrentMode
     }
 
@@ -537,7 +623,7 @@ class BreakManager: ObservableObject {
         isMovementBreak = false
         currentBreakDuration = shortBreakSecondsForCurrentMode
         if secondsIntoBreak >= currentBreakDuration {
-            endBreak(isLong: isLong)
+            breakCountdownDidFinish(isLong: isLong)
         }
     }
 
@@ -614,7 +700,7 @@ class BreakManager: ObservableObject {
     }
 
     func snoozeBreak(extraSeconds: Int) {
-        guard case .onBreak = state else { return }
+        guard case .onBreak = state, !isAwaitingBackToWork else { return }
         currentBreakDuration += extraSeconds
         postponeCountToday += 1
         stats.recordBreakPostponed()
@@ -897,7 +983,8 @@ class BreakManager: ObservableObject {
                 startWorkTimer()
             }
         case .onBreak(let isLong):
-            if breakTimer?.isValid != true {
+            // A finished break waiting for "Back to work" has no timer on purpose.
+            if breakTimer?.isValid != true && !isAwaitingBackToWork {
                 endBreak(isLong: isLong)
             }
         case .paused, .smartPaused, .idle, .outsideSchedule:
@@ -1032,10 +1119,13 @@ class BreakManager: ObservableObject {
 
     var breakProgress: Double {
         guard currentBreakDuration > 0 else { return 0 }
-        return Double(secondsIntoBreak) / Double(currentBreakDuration)
+        return min(1, Double(secondsIntoBreak) / Double(currentBreakDuration))
     }
 
     var canSkip: Bool {
+        // Leaving a finished break is always allowed — hardcore only insists
+        // on finishing the countdown.
+        if isAwaitingBackToWork { return true }
         switch settings.skipDifficulty {
         case .hardcore: return false
         case .balanced:
@@ -1132,6 +1222,17 @@ class BreakManager: ObservableObject {
     func checkIdleForTesting() {
         checkIdle()
     }
+
+    /// Runs one pass of the 30-second self-heal watchdog.
+    func runWatchdogForTesting() {
+        watchdogCheck()
+    }
+
+    /// Pretends the finished break has been waiting `seconds` longer than it
+    /// has, for the lingering-counts-as-a-long-break rule.
+    func backdateFinishedBreakForTesting(by seconds: TimeInterval) {
+        breakCountdownFinishedAt = breakCountdownFinishedAt?.addingTimeInterval(-seconds)
+    }
 }
 
 // MARK: - Notification Names
@@ -1141,6 +1242,10 @@ extension Notification.Name {
     static let dismissBreakReminder = Notification.Name("dismissBreakReminder")
     static let showBreakOverlay = Notification.Name("showBreakOverlay")
     static let dismissBreakOverlay = Notification.Name("dismissBreakOverlay")
+    /// The break's countdown ran out — the break either ended or, with "Keep
+    /// the break up until I end it", waits for "Back to work"
+    /// (`BreakManager.isAwaitingBackToWork`).
+    static let breakCountdownFinished = Notification.Name("breakCountdownFinished")
     static let showPostureReminder = Notification.Name("showPostureReminder")
     static let showBlinkReminder = Notification.Name("showBlinkReminder")
     static let dismissPopover = Notification.Name("dismissPopover")

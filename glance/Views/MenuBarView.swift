@@ -25,6 +25,7 @@ struct MenuBarView: View {
         HStack(spacing: 8) {
             Image(systemName: "arrow.down.circle.fill")
                 .foregroundStyle(.blue)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text("Glance \(updateManager.latestVersion) available")
                     .font(.caption.weight(.medium))
@@ -42,6 +43,7 @@ struct MenuBarView: View {
                     .font(.caption2)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss update")
             .foregroundStyle(.secondary)
         }
         .padding(.horizontal, 12)
@@ -74,47 +76,58 @@ struct MenuBarView: View {
 
     private var timerSection: some View {
         VStack(spacing: 8) {
-            switch breakManager.state {
-            case .working, .reminding:
-                Text(breakManager.formattedTimeUntilBreak)
-                    .font(.system(size: 24, weight: .medium).monospacedDigit())
+            // Same spacing as the outer stack, so wrapping changes nothing on
+            // screen — it lets VoiceOver read the countdown as one element.
+            VStack(spacing: 8) {
+                switch breakManager.state {
+                case .working, .reminding:
+                    Text(breakManager.formattedTimeUntilBreak)
+                        .font(.system(size: 24, weight: .medium).monospacedDigit())
 
-                Text(stateDescription)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    Text(stateDescription)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
 
-                ProgressView(value: workProgress)
-                    .tint(.accentColor)
+                    ProgressView(value: workProgress)
+                        .tint(.accentColor)
 
-            case .onBreak:
-                Text(breakManager.formattedBreakTimeRemaining)
-                    .font(.system(size: 24, weight: .medium).monospacedDigit())
-                    .foregroundColor(.accentColor)
+                case .onBreak:
+                    Text(breakManager.formattedBreakTimeRemaining)
+                        .font(.system(size: 24, weight: .medium).monospacedDigit())
+                        .foregroundColor(.accentColor)
 
-                Text(stateDescription)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    Text(stateDescription)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
 
-                ProgressView(value: breakManager.breakProgress)
-                    .tint(.accentColor)
+                    ProgressView(value: breakManager.breakProgress)
+                        .tint(.accentColor)
 
-            default:
-                Image(systemName: stateIcon)
-                    .font(.title2)
-                    .foregroundStyle(.secondary)
+                default:
+                    Image(systemName: stateIcon)
+                        .font(.title2)
+                        .foregroundStyle(.secondary)
 
-                Text(stateDescription)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    Text(stateDescription)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
             }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(stateDescription)
+            .accessibilityValue(timerAccessibilityValue)
+            .accessibilityAddTraits(.updatesFrequently)
 
             HStack(spacing: 12) {
                 Label("\(breakManager.shortBreakCount)", systemImage: "arrow.clockwise")
                     .help("Breaks taken")
+                    .accessibilityLabel("Breaks taken: \(breakManager.shortBreakCount)")
                 Label(formatDuration(breakManager.totalScreenTime), systemImage: "desktopcomputer")
                     .help("Screen time")
+                    .accessibilityLabel("Screen time: \(formatDuration(breakManager.totalScreenTime))")
                 Label("\(StatsManager.shared.todayStats.screenScore)", systemImage: "chart.bar")
                     .help("Screen Score")
+                    .accessibilityLabel("Screen Score: \(StatsManager.shared.todayStats.screenScore)")
             }
             .font(.caption)
             .foregroundStyle(.tertiary)
@@ -134,6 +147,19 @@ struct MenuBarView: View {
             }
         }
         .padding()
+    }
+
+    private var timerAccessibilityValue: String {
+        switch breakManager.state {
+        case .working, .reminding:
+            return "\(Accessibility.spokenDuration(breakManager.secondsUntilBreak)) until your next break"
+        case .onBreak:
+            if breakManager.isAwaitingBackToWork { return "Finished" }
+            let remaining = max(0, breakManager.currentBreakDuration - breakManager.secondsIntoBreak)
+            return "\(Accessibility.spokenDuration(remaining)) left"
+        default:
+            return ""
+        }
     }
 
     private var workProgress: Double {

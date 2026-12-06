@@ -34,9 +34,9 @@ Glance runs as a menu bar app — look for the icon in the top-right of your scr
 
 **Movement Breaks** — Turn long breaks into a chance to get up and move, with prompts to walk, stretch, or refill your water. Verifies you actually stepped away using input idle time — no camera, no tracking, entirely on-device.
 
-**Wellness** — Optional blink and posture reminders via macOS notifications.
+**Wellness** — Optional blink and posture reminders via macOS notifications, plus up to five custom reminders (drink water, stretch, breathe, stand up, or your own). They wait while you're paused or on a break.
 
-**Customization** — Choose break backgrounds (gradients, solid colors, custom images), sounds, custom messages, and skip difficulty (casual, balanced, or hardcore). Option to lock screen on break or delay breaks while typing.
+**Customization** — Choose break backgrounds (gradients, solid colors, custom images), sounds, custom messages, and skip difficulty (casual, balanced, or hardcore). Option to lock screen on break, delay breaks while typing, or keep the break screen up until you choose Back to work.
 
 **Automations** — Run AppleScripts or shell commands when breaks start or end. Pause music, change Slack status, enable Do Not Disturb — whatever you want.
 
@@ -97,7 +97,7 @@ Requires Xcode 15+ with command line tools.
 Glance may ask for:
 
 - **Accessibility** — Idle detection and global keyboard shortcuts
-- **Notifications** — Wellness reminders (blink, posture)
+- **Notifications** — Wellness reminders (blink, posture, custom)
 - **Automation** — Running AppleScripts (only if you use automations)
 
 The app checks whether your camera is in use to detect meetings, but does not access the camera feed itself.

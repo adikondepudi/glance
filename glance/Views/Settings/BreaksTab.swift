@@ -115,6 +115,7 @@ struct BreaksTab: View {
                                     .foregroundStyle(.red)
                             }
                             .buttonStyle(.borderless)
+                            .accessibilityLabel("Remove prompt: \(message)")
                         }
                     }
 
@@ -150,6 +151,13 @@ struct BreaksTab: View {
                 Toggle("Don't show breaks while I'm typing, dragging, or dictating", isOn: $settings.delayWhileTyping)
                     .help("Waits up to a minute for typing, an in-progress drag, or active Dictation to finish before starting a break")
                 Toggle("Let me end break early when nearly done", isOn: $settings.allowEarlyEnd)
+                Toggle("Keep the break up until I end it", isOn: $settings.keepBreakUntilEnded)
+                    .help("When the countdown ends, the break screen stays up with a Back to work button")
+                if settings.keepBreakUntilEnded {
+                    Text("When the countdown ends, choose Back to work (or press Return) to start the next countdown. The break counts as taken once its countdown finishes.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 Toggle("Lock my Mac when a break starts", isOn: $settings.lockOnBreak)
 
                 if settings.lockOnBreak {
@@ -175,7 +183,7 @@ struct BreaksTab: View {
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Toggle("", isOn: Binding(
+                        Toggle("Enable \(sb.name.isEmpty ? "Untitled" : sb.name)", isOn: Binding(
                             get: { sb.enabled },
                             set: { newValue in
                                 var breaks = settings.scheduledBreaks
@@ -193,6 +201,7 @@ struct BreaksTab: View {
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("Delete \(sb.name.isEmpty ? "Untitled" : sb.name)")
                     }
                 }
 
@@ -265,6 +274,7 @@ struct BreaksTab: View {
                                 .foregroundStyle(.red)
                         }
                         .buttonStyle(.borderless)
+                        .accessibilityLabel("Remove message: \(message)")
                     }
                 }
 

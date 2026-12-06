@@ -4,6 +4,7 @@ import AppKit
 struct BreakOverlayView: View {
     @EnvironmentObject var breakManager: BreakManager
     @EnvironmentObject var settings: AppSettings
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showSkipButton = false
     @State private var appear = false
     @State private var breathe = false
@@ -16,13 +17,14 @@ struct BreakOverlayView: View {
             VStack(spacing: 0) {
                 Spacer()
 
-                // Breathing eye icon
+                // Breathing eye icon (still under Reduce Motion)
                 Image(systemName: "eye")
                     .font(.system(size: 56, weight: .ultraLight))
                     .foregroundStyle(.white.opacity(0.7))
                     .scaleEffect(breathe ? 1.08 : 1.0)
                     .opacity(breathe ? 0.9 : 0.6)
-                    .animation(.easeInOut(duration: 3).repeatForever(autoreverses: true), value: breathe)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 3).repeatForever(autoreverses: true), value: breathe)
+                    .accessibilityHidden(true)
 
                 Spacer().frame(height: 32)
 
@@ -32,6 +34,7 @@ struct BreakOverlayView: View {
                         Image(systemName: "figure.walk")
                             .font(.system(size: 20, weight: .light))
                             .foregroundStyle(.white.opacity(0.5))
+                            .accessibilityLabel("Movement break")
                     }
 
                     Text(breakManager.currentMessage)
@@ -59,14 +62,26 @@ struct BreakOverlayView: View {
                         )
                         .frame(width: 180, height: 180)
                         .rotationEffect(.degrees(-90))
-                        .animation(.linear(duration: 1), value: breakManager.breakProgress)
+                        .animation(reduceMotion ? nil : .linear(duration: 1), value: breakManager.breakProgress)
 
-                    // Time
-                    Text(breakManager.formattedBreakTimeRemaining)
-                        .font(.system(size: 52, weight: .ultraLight, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(.white)
+                    // Time, or a check once the countdown is done and the
+                    // break waits for "Back to work"
+                    if breakManager.isAwaitingBackToWork {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 44, weight: .ultraLight))
+                            .foregroundStyle(.white)
+                    } else {
+                        Text(breakManager.formattedBreakTimeRemaining)
+                            .font(.system(size: 52, weight: .ultraLight, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(.white)
+                    }
                 }
+                // One VoiceOver element for the ring and the time inside it.
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Break time remaining")
+                .accessibilityValue(countdownAccessibilityValue)
+                .accessibilityAddTraits(.updatesFrequently)
 
                 Spacer()
 
@@ -78,8 +93,18 @@ struct BreakOverlayView: View {
                         .padding(.bottom, 8)
                 }
 
-                // Snooze / Skip / End Early (#9, #17)
-                if breakManager.canSkip || breakManager.canEndEarly {
+                if breakManager.isAwaitingBackToWork {
+                    // Shown at every skip difficulty: hardcore only insists
+                    // on finishing the countdown.
+                    overlayButton("Back to work", prominent: true) {
+                        breakManager.backToWork()
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .accessibilityHint("Starts the countdown to your next break")
+                    .transition(.opacity)
+                    .padding(.bottom, 60)
+                } else if breakManager.canSkip || breakManager.canEndEarly {
+                    // Snooze / Skip / End Early (#9, #17)
                     Group {
                         if breakManager.canEndEarly {
                             overlayButton("End Break") {
@@ -96,9 +121,11 @@ struct BreakOverlayView: View {
                                     overlayButton("+1m") {
                                         breakManager.snoozeBreak(extraSeconds: 60)
                                     }
+                                    .accessibilityLabel("Add 1 minute")
                                     overlayButton("+5m") {
                                         breakManager.snoozeBreak(extraSeconds: 300)
                                     }
+                                    .accessibilityLabel("Add 5 minutes")
                                 }
                                 overlayButton("Skip") {
                                     breakManager.skipCurrentBreak()
@@ -106,7 +133,7 @@ struct BreakOverlayView: View {
                             }
                         }
                     }
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
                     .padding(.bottom, 60)
                 }
             }
@@ -116,7 +143,7 @@ struct BreakOverlayView: View {
             withAnimation(.easeOut(duration: 0.8)) {
                 appear = true
             }
-            breathe = true
+            breathe = !reduceMotion
 
             if settings.skipDifficulty == .balanced {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
@@ -126,16 +153,25 @@ struct BreakOverlayView: View {
                 showSkipButton = true
             }
         }
+        .onChange(of: reduceMotion) {
+            breathe = !reduceMotion
+        }
     }
 
-    private func overlayButton(_ title: String, action: @escaping () -> Void) -> some View {
+    private var countdownAccessibilityValue: String {
+        if breakManager.isAwaitingBackToWork { return "Finished" }
+        let remaining = max(0, breakManager.currentBreakDuration - breakManager.secondsIntoBreak)
+        return "\(Accessibility.spokenDuration(remaining)) left"
+    }
+
+    private func overlayButton(_ title: String, prominent: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(.white.opacity(0.6))
+                .foregroundStyle(.white.opacity(prominent ? 0.9 : 0.6))
                 .padding(.horizontal, 24)
                 .padding(.vertical, 10)
-                .background(.white.opacity(0.1))
+                .background(.white.opacity(prominent ? 0.2 : 0.1))
                 .clipShape(Capsule())
         }
         .buttonStyle(.plain)

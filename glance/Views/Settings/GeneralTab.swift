@@ -40,6 +40,8 @@ struct GeneralTab: View {
                                         .clipShape(RoundedRectangle(cornerRadius: 6))
                                 }
                                 .buttonStyle(.plain)
+                                .accessibilityLabel("\(icon.rawValue.capitalized) icon")
+                                .accessibilityAddTraits(settings.menuBarIcon == icon ? .isSelected : [])
                             }
                         }
                     }
