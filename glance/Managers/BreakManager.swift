@@ -725,7 +725,18 @@ class BreakManager: ObservableObject {
         startBreak(isLong: true)
     }
 
+    /// Whether a manual pause (⌘⇧P, the menus, the Pause intents) is allowed
+    /// now. Pausing mid-break takes the break down untaken, so it's a skip and
+    /// honors the skip difficulty: no pausing out of a Hardcore break, or out
+    /// of a Balanced one in its first 3 seconds. A finished break waiting for
+    /// Back to work can always be paused.
+    var canPauseNow: Bool {
+        if case .onBreak = state { return canSkip }
+        return true
+    }
+
     func pauseByUser() {
+        guard canPauseNow else { return }
         // A manual pause cancels any scheduled auto-resume from pauseTemporarily
         pauseResumeTimer?.invalidate()
         pauseResumeTimer = nil
@@ -773,6 +784,7 @@ class BreakManager: ObservableObject {
     }
 
     func pauseTemporarily(seconds: Int) {
+        guard canPauseNow else { return }
         pauseByUser()
         guard !Self.disableAutomaticTimersForTesting else { return }
         let timer = Timer(timeInterval: TimeInterval(seconds), repeats: false) { [weak self] _ in

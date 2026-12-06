@@ -1285,6 +1285,56 @@ final class BreakManagerTests: XCTestCase {
         XCTAssertEqual(bm.breaksSkippedCount, 1)
     }
 
+    /// Pausing mid-break (⌘⇧P, the menus, the Pause intents) takes the break
+    /// down untaken, so on Hardcore it must be as impossible as skipping.
+    /// Once the countdown is over, pausing is allowed like Back to work.
+    func testHardcoreBreakCannotBePausedUntilItsCountdownEnds() {
+        settings.keepBreakUntilEnded = true
+        settings.shortBreakDuration = 3
+        settings.skipDifficultyRaw = SkipDifficulty.hardcore.rawValue
+        bm.resetForTesting()
+
+        bm.startBreak(isLong: false)
+        XCTAssertFalse(bm.canPauseNow)
+        bm.pauseByUser()
+        bm.pauseTemporarily(seconds: 300)
+        XCTAssertEqual(bm.state, .onBreak(isLong: false), "no pausing out of a Hardcore break")
+        XCTAssertFalse(bm.isPausedByUser)
+
+        for _ in 0..<3 { bm.breakTick() }
+        XCTAssertTrue(bm.isAwaitingBackToWork)
+        XCTAssertTrue(bm.canPauseNow)
+        bm.pauseByUser()
+        XCTAssertEqual(bm.state, .paused, "a finished break can be paused")
+    }
+
+    func testBalancedBreakCanBePausedAfterThreeSeconds() {
+        settings.shortBreakDuration = 20
+        settings.skipDifficultyRaw = SkipDifficulty.balanced.rawValue
+        bm.resetForTesting()
+
+        bm.startBreak(isLong: false)
+        bm.pauseByUser()
+        XCTAssertEqual(bm.state, .onBreak(isLong: false), "held like Skip for the first 3 seconds")
+
+        for _ in 0..<3 { bm.breakTick() }
+        bm.pauseByUser()
+        XCTAssertEqual(bm.state, .paused)
+    }
+
+    func testPauseIntentRefusesAHardcoreBreak() async {
+        settings.shortBreakDuration = 20
+        settings.skipDifficultyRaw = SkipDifficulty.hardcore.rawValue
+        bm.resetForTesting()
+        bm.startBreak(isLong: false)
+
+        do {
+            _ = try await PauseBreaksIntent().perform()
+            XCTFail("the Pause intent should refuse to end a Hardcore break")
+        } catch {}
+        XCTAssertEqual(bm.state, .onBreak(isLong: false))
+    }
+
     /// Each heads-up arms a one-shot auto-dismiss. When the heads-up comes back
     /// before the earlier one's timer has fired (here: postponed by a minute
     /// with a 30s lead time and a 60s visible time), that stale timer must not

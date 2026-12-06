@@ -9,6 +9,10 @@ struct PauseBreaksIntent: AppIntent {
         if isPaused {
             throw GlanceIntentError.alreadyPaused
         }
+        // Pausing mid-break is a skip, so it follows the skip difficulty.
+        guard await MainActor.run(body: { BreakManager.shared.canPauseNow }) else {
+            throw GlanceIntentError.cannotSkip
+        }
         await MainActor.run { BreakManager.shared.pauseByUser() }
         return .result(dialog: "Breaks are now paused.")
     }
@@ -39,6 +43,10 @@ struct PauseTemporarilyIntent: AppIntent {
         let isPaused = await MainActor.run { BreakManager.shared.isPausedByUser }
         if isPaused {
             throw GlanceIntentError.alreadyPaused
+        }
+        // Pausing mid-break is a skip, so it follows the skip difficulty.
+        guard await MainActor.run(body: { BreakManager.shared.canPauseNow }) else {
+            throw GlanceIntentError.cannotSkip
         }
         let seconds = duration.rawValue
         await MainActor.run { BreakManager.shared.pauseTemporarily(seconds: seconds) }

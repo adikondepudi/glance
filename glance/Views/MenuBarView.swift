@@ -235,6 +235,7 @@ struct MenuBarView: View {
                     }
                     .menuStyle(.borderlessButton)
                     .fixedSize()
+                    .disabled(!breakManager.canPauseNow)
 
                     if settings.longBreakEnabled && !isOnBreakOrCountdown {
                         Button("Long Break") {
