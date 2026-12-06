@@ -59,6 +59,7 @@ class BreakManager: ObservableObject {
 
     private let settings = AppSettings.shared
     private let smartPause = SmartPauseManager.shared
+    private let calendar = CalendarManager.shared
     private let idleDetector = IdleDetector.shared
     private let automation = AutomationManager.shared
     private let focusBridge = FocusBridgeManager.shared
@@ -94,6 +95,15 @@ class BreakManager: ObservableObject {
     /// When the running break's countdown finished, while the overlay waits
     /// for "Back to work".
     private var breakCountdownFinishedAt: Date?
+    /// A break that couldn't finish before the next calendar event is held
+    /// until that event ends.
+    private var calendarHoldUntil: Date?
+    /// The cooldown after a pause also applies to bringing a break forward
+    /// for an upcoming event.
+    private var calendarEarliestEarlyStart: Date?
+    /// The user postponed the current countdown, so it's never brought
+    /// forward for an event — only held until after it.
+    private var countdownPostponedByUser = false
 
     private init() {
         // Snapshot current settings so we can detect changes
@@ -179,6 +189,8 @@ class BreakManager: ObservableObject {
         }
         reminderShownForCurrentCountdown = false
         nextBreakDowngraded = false
+        countdownPostponedByUser = false
+        calendarHoldUntil = nil
 
         sessionStartDate = Date()
         state = .working
@@ -281,6 +293,14 @@ class BreakManager: ObservableObject {
                 typingDelayRetries = 0
                 return
             }
+        }
+
+        // A busy event may have started, or this break may need to wait for
+        // one, since the last smart-pause check.
+        if let reason = calendarPauseReason() {
+            typingDelayRetries = 0
+            enterSmartPause(reason: reason)
+            return
         }
 
         workTimer?.invalidate()
@@ -556,6 +576,7 @@ class BreakManager: ObservableObject {
         NotificationCenter.default.post(name: .dismissBreakReminder, object: nil)
         postponeCountToday += 1
         stats.recordBreakPostponed()
+        countdownPostponedByUser = true
         secondsUntilBreak = seconds
         rearmReminderIfBeyondLeadTime(for: seconds)
         state = .working
@@ -693,6 +714,7 @@ class BreakManager: ObservableObject {
         pauseResumeTimer?.invalidate()
         pauseResumeTimer = nil
         secondsUntilBreak = max(secondsUntilBreak, settings.smartPauseCooldown)
+        calendarEarliestEarlyStart = calendar.now().addingTimeInterval(TimeInterval(settings.smartPauseCooldown))
         rearmReminderIfBeyondLeadTime(for: secondsUntilBreak)
         state = .working
         NotificationCenter.default.post(name: .enteredWorkingState, object: nil)
@@ -723,13 +745,32 @@ class BreakManager: ObservableObject {
     private func startSmartPauseMonitoring() {
         smartPauseMonitorTimer?.invalidate()
         smartPauseMonitorTimer = repeatingTimer(every: 5.0) { [weak self] in self?.checkSmartPause() }
+
+        // Detectors that can tell the moment something changes (the
+        // microphone turning on) check right away instead of waiting.
+        NotificationCenter.default.addObserver(forName: .smartPauseConditionsChanged, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                guard !Self.disableAutomaticTimersForTesting else { return }
+                self?.checkSmartPause()
+            }
+        }
+    }
+
+    private var canSmartPause: Bool {
+        !isPausedByUser && (state == .working || state == .reminding || isSmartPaused)
     }
 
     private func checkSmartPause() {
-        guard !isPausedByUser else { return }
-        guard state == .working || state == .reminding || isSmartPaused else { return }
+        guard canSmartPause else { return }
+        applySmartPause(activityReason: smartPause.currentPauseReason())
+    }
 
-        if let reason = smartPause.currentPauseReason() {
+    /// Pauses for detected activity or a calendar event, or resumes once
+    /// neither applies.
+    private func applySmartPause(activityReason: String?) {
+        guard canSmartPause else { return }
+
+        if let reason = activityReason ?? calendarPauseReason() {
             enterSmartPause(reason: reason)
         } else if isSmartPaused {
             resumeFromSmartPause()
@@ -755,6 +796,7 @@ class BreakManager: ObservableObject {
         guard isSmartPaused else { return }
         wasSmartPaused = false
         secondsUntilBreak = max(secondsUntilBreak, settings.smartPauseCooldown)
+        calendarEarliestEarlyStart = calendar.now().addingTimeInterval(TimeInterval(settings.smartPauseCooldown))
         rearmReminderIfBeyondLeadTime(for: secondsUntilBreak)
         state = .working
         startWorkTimer()
@@ -763,6 +805,51 @@ class BreakManager: ObservableObject {
     private var isSmartPaused: Bool {
         if case .smartPaused = state { return true }
         return false
+    }
+
+    // MARK: - Calendar-Aware Breaks
+
+    /// The calendar half of smart pause. Returns a reason while a busy event
+    /// is in progress, or while a break that couldn't finish before the next
+    /// event is held until that event ends. While working, it also brings a
+    /// break forward so it finishes before an event rather than starting
+    /// right before it.
+    private func calendarPauseReason() -> String? {
+        guard settings.calendarPauseEnabled else {
+            calendarHoldUntil = nil
+            return nil
+        }
+
+        let now = calendar.now()
+        let decision = CalendarBreakPlanner.decide(
+            events: calendar.busyEvents(),
+            now: now,
+            secondsUntilBreak: secondsUntilBreak,
+            breakDuration: nextBreakIsLong ? longBreakSecondsForCurrentMode : shortBreakSecondsForCurrentMode,
+            leadSeconds: settings.calendarLeadMinutes * 60,
+            notBefore: calendarEarliestEarlyStart,
+            allowEarlyStart: !countdownPostponedByUser
+        )
+
+        if case .inEvent = decision { return "Calendar Event" }
+        if let until = calendarHoldUntil {
+            if now < until { return "Upcoming Event" }
+            calendarHoldUntil = nil
+        }
+
+        switch decision {
+        case .proceed, .inEvent:
+            return nil
+        case .holdUntil(let end):
+            calendarHoldUntil = end
+            return "Upcoming Event"
+        case .startEarly(let start):
+            if state == .working || state == .reminding {
+                let seconds = max(0, Int(start.timeIntervalSince(now).rounded(.up)))
+                secondsUntilBreak = min(secondsUntilBreak, seconds)
+            }
+            return nil
+        }
     }
 
     // MARK: - Idle Detection
@@ -1196,6 +1283,7 @@ class BreakManager: ObservableObject {
         breaksSinceLongBreak = 0
         currentBreakIsDowngraded = false
         awayStartedAt = nil
+        calendarEarliestEarlyStart = nil
         secondsSinceLastBreak = 0
         lastTriggeredScheduledBreaks.removeAll()
         lastScheduledBreakCheckMinute = -1
@@ -1233,6 +1321,13 @@ class BreakManager: ObservableObject {
     func backdateFinishedBreakForTesting(by seconds: TimeInterval) {
         breakCountdownFinishedAt = breakCountdownFinishedAt?.addingTimeInterval(-seconds)
     }
+
+    /// Runs one pass of the smart-pause monitor with `activityReason`
+    /// standing in for the real system detectors, so only the calendar
+    /// logic (fed by `CalendarManager`'s testing overrides) is live.
+    func checkSmartPauseForTesting(activityReason: String? = nil) {
+        applySmartPause(activityReason: activityReason)
+    }
 }
 
 // MARK: - Notification Names
@@ -1249,4 +1344,6 @@ extension Notification.Name {
     static let showPostureReminder = Notification.Name("showPostureReminder")
     static let showBlinkReminder = Notification.Name("showBlinkReminder")
     static let dismissPopover = Notification.Name("dismissPopover")
+    /// A smart-pause detector saw a change worth checking right away.
+    static let smartPauseConditionsChanged = Notification.Name("smartPauseConditionsChanged")
 }
