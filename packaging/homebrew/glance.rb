@@ -2,8 +2,7 @@ cask "glance" do
   version "1.2.0"
   sha256 "29b885d33e3352cd06d9dbaec7ce80df43ff5b19e308d91d70d5da1aa2336a25"
 
-  url "https://github.com/adikondepudi/glance/releases/download/v#{version}/Glance-#{version}.dmg",
-      verified: "github.com/adikondepudi/glance/"
+  url "https://github.com/adikondepudi/glance/releases/download/v#{version}/Glance-#{version}.dmg"
   name "Glance"
   desc "Lightweight menu bar break reminder"
   homepage "https://github.com/adikondepudi/glance"
@@ -16,7 +15,7 @@ cask "glance" do
   end
 
   auto_updates false
-  depends_on macos: ">= :sonoma"
+  depends_on macos: :sonoma
 
   app "glance.app", target: "Glance.app"
 

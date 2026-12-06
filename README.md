@@ -9,8 +9,11 @@ Glance lives in your menu bar and gently nudges you to look away from your scree
 ### Homebrew
 
 ```bash
+brew trust adikondepudi/tap
 brew install --cask adikondepudi/tap/glance
 ```
+
+Newer versions of Homebrew only install from taps you trust, hence the first line.
 
 ### Direct download
 
