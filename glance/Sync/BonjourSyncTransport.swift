@@ -89,6 +89,9 @@ final class BonjourSyncTransport: SyncTransport, @unchecked Sendable {
         tcp.connectionTimeout = connectTimeoutSeconds
         let parameters = NWParameters(tls: nil, tcp: tcp)
         parameters.includePeerToPeer = false
+        // The local network only: no VPN tunnels (utun is "other") or
+        // cellular. `isLocalNetwork` checks each accepted peer as a backstop.
+        parameters.prohibitedInterfaceTypes = [.other, .cellular]
         return parameters
     }
 
@@ -224,6 +227,10 @@ final class BonjourSyncTransport: SyncTransport, @unchecked Sendable {
     }
 
     private func accept(_ connection: NWConnection) {
+        guard Self.isLocalNetwork(connection.endpoint) else {
+            connection.cancel()
+            return
+        }
         let channel = ConnectionChannel(connection)
         core.inboundAccepted(channel, now: Self.now)
         guard core.isOpen(channel) else { return }
@@ -321,5 +328,38 @@ extension BonjourSyncTransport {
             }
         }
         return seen
+    }
+}
+
+extension BonjourSyncTransport {
+    /// Whether an inbound connection comes from the local network: IPv4
+    /// private (10/8, 172.16/12, 192.168/16) or link-local (169.254/16), IPv6
+    /// link-local (fe80::/10) or unique local (fc00::/7), including IPv4
+    /// addresses mapped into IPv6. Anything else (a public address over a VPN
+    /// or global IPv6, loopback, a name) is refused.
+    static func isLocalNetwork(_ endpoint: NWEndpoint) -> Bool {
+        guard case .hostPort(let host, _) = endpoint else { return false }
+        switch host {
+        case .ipv4(let address):
+            return isLocalIPv4(Array(address.rawValue))
+        case .ipv6(let address):
+            let bytes = Array(address.rawValue)
+            guard bytes.count == 16 else { return false }
+            if bytes[0..<10].allSatisfy({ $0 == 0 }) && bytes[10] == 0xFF && bytes[11] == 0xFF {
+                return isLocalIPv4(Array(bytes[12...]))
+            }
+            return (bytes[0] == 0xFE && bytes[1] & 0xC0 == 0x80) || bytes[0] & 0xFE == 0xFC
+        default:
+            return false
+        }
+    }
+
+    private static func isLocalIPv4(_ bytes: [UInt8]) -> Bool {
+        guard bytes.count == 4 else { return false }
+        switch (bytes[0], bytes[1]) {
+        case (10, _), (192, 168), (169, 254): return true
+        case (172, let second): return (16...31).contains(second)
+        default: return false
+        }
     }
 }
