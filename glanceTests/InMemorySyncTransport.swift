@@ -98,6 +98,14 @@ final class InMemorySyncNetwork {
         }
     }
 
+    /// `endpoint` finds every other Mac again, as after a transport restart.
+    fileprivate func rediscover(for endpoint: InMemorySyncTransport) {
+        for id in endpoints.keys.sorted() {
+            guard let other = endpoints[id], other !== endpoint, let ad = other.advertisement else { continue }
+            enqueue { endpoint.core.peerAdvertised(ad, now: self.now) }
+        }
+    }
+
     fileprivate func unregister(_ id: DeviceID) {
         endpoints[id] = nil
         for other in endpoints.values {
@@ -238,6 +246,15 @@ final class InMemorySyncTransport: SyncTransport {
 
     func setPreferredPeers(_ peers: Set<DeviceID>) {
         core.preferredPeers = peers
+    }
+
+    /// Rebuilds this endpoint the way `BonjourSyncTransport` does after a
+    /// wake or a network change: the core reports every peer gone and closes
+    /// its channels, then the other Macs are discovered and dialed again.
+    func restart() {
+        guard advertisement != nil else { return }
+        core.restart()
+        network.rediscover(for: self)
     }
 
     /// Dials `peer` regardless of the dial rule, to provoke a duplicate.

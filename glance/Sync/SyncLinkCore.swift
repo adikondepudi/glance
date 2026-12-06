@@ -195,6 +195,20 @@ final class SyncLinkCore {
         for link in open { link.channel.close() }
     }
 
+    /// Starts over with the same advertisement, for a transport rebuilding
+    /// itself after a wake or a network change: closes every channel and
+    /// forgets every peer like `stop()`, but first reports each connected peer
+    /// `disconnected` and each advertised one `peerLost`, so the coordinator
+    /// isn't left with peers that no longer exist. Dial backoff starts fresh.
+    func restart() {
+        guard let advertisement else { return }
+        let connected = connectedPeers.sorted()
+        let advertised = advertisedPeers.keys.sorted()
+        start(advertising: advertisement)
+        for peer in connected { emit?(.disconnected(peer)) }
+        for peer in advertised { emit?(.peerLost(peer)) }
+    }
+
     // MARK: Discovery
 
     func peerAdvertised(_ peer: SyncAdvertisement, now: TimeInterval) {
