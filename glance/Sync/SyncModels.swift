@@ -384,10 +384,10 @@ struct SyncCountdown: Codable, Equatable {
         case .working:
             let seconds = min(max(secondsRemaining ?? 0, 0), 99 * 3600)
             return String(format: "%d:%02d", seconds / 60, seconds % 60)
-        case .onBreak: return "On break"
-        case .paused: return "Paused"
-        case .idle: return "Idle"
-        case .outsideSchedule: return "Off schedule"
+        case .onBreak: return String(localized: "On break", comment: "Another Mac's state, shown in the Other Macs list")
+        case .paused: return String(localized: "Paused", comment: "Another Mac's state, shown in the Other Macs list")
+        case .idle: return String(localized: "Idle", comment: "Another Mac's state, shown in the Other Macs list")
+        case .outsideSchedule: return String(localized: "Off schedule", comment: "Another Mac's state, shown in the Other Macs list")
         case .unknown: return "—"
         }
     }

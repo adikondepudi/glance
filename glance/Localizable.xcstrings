@@ -81,6 +81,88 @@
         }
       }
     },
+    "“%@” wants to sync with this Mac" : {
+      "comment" : "Pairing sheet title; argument is the other Mac's name",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%@“ möchte sich mit diesem Mac synchronisieren"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” quiere sincronizarse con este Mac"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "« %@ » souhaite se synchroniser avec ce Mac"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」がこのMacとの同期を求めています"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” quer sincronizar com este Mac"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”想要与这台 Mac 同步"
+          }
+        }
+      }
+    },
+    "%@ didn't accept, or is busy. Try again in a minute." : {
+      "comment" : "Why pairing failed; argument is the other Mac's name",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ hat nicht angenommen oder ist beschäftigt. Versuche es in einer Minute erneut."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ no aceptó o está ocupado. Vuelve a intentarlo en un minuto."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ n'a pas accepté ou est occupé. Réessayez dans une minute."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@が承認しなかったか、応答できない状態です。1分ほどしてからもう一度お試しください。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ não aceitou ou está ocupado. Tente novamente em um minuto."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 未接受或正忙。请过一分钟再试。"
+          }
+        }
+      }
+    },
     "%@ enabled" : {
       "localizations" : {
         "de" : {
@@ -198,6 +280,47 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "剩余 %@"
+          }
+        }
+      }
+    },
+    "%@ Nothing was saved." : {
+      "comment" : "Pairing failed; argument is the reason, a full sentence",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ Es wurde nichts gespeichert."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ No se guardó nada."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ Rien n'a été enregistré."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@何も保存されていません。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ Nada foi salvo."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@未保存任何内容。"
           }
         }
       }
@@ -1958,6 +2081,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "如果休息时间离日程开始很近，休息会提前开始，以便及时结束。如果无法在日程开始前结束，则会等到日程结束后再开始。"
+          }
+        }
+      }
+    },
+    "A break that starts on another Mac starts here too, with the same time left, and skipping or ending it on any Mac ends it everywhere. Breaks from other Macs don't show while this Mac is paused, idle or outside its schedule." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eine Pause, die auf einem anderen Mac beginnt, beginnt auch hier – mit derselben Restzeit. Wird sie auf einem Mac übersprungen oder beendet, endet sie überall. Pausen von anderen Macs werden nicht angezeigt, solange dieser Mac pausiert, inaktiv oder außerhalb seines Zeitplans ist."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un descanso que empieza en otro Mac también empieza aquí, con el mismo tiempo restante, y omitirlo o terminarlo en cualquier Mac lo termina en todos. Los descansos de otros Mac no se muestran mientras este Mac está en pausa, inactivo o fuera de horario."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Une pause qui commence sur un autre Mac commence aussi ici, avec le même temps restant, et l'ignorer ou la terminer sur n'importe quel Mac la termine partout. Les pauses des autres Mac ne s'affichent pas lorsque ce Mac est suspendu, inactif ou hors de ses horaires."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "別のMacで始まった休憩は、同じ残り時間でこのMacでも始まります。どのMacで休憩をスキップまたは終了しても、すべてのMacで終了します。このMacが一時停止中、離席中、またはスケジュール外のときは、ほかのMacの休憩は表示されません。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Um intervalo que começa em outro Mac também começa aqui, com o mesmo tempo restante, e pular ou encerrar o intervalo em qualquer Mac o encerra em todos. Intervalos de outros Macs não aparecem enquanto este Mac está pausado, inativo ou fora do horário."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在另一台 Mac 上开始的休息也会在这里开始，剩余时间相同；在任意一台 Mac 上跳过或结束休息，所有 Mac 上都会结束。当这台 Mac 处于暂停、闲置或不在设定时段时，不会显示来自其他 Mac 的休息。"
           }
         }
       }
@@ -5503,6 +5666,47 @@
         }
       }
     },
+    "Check that %@ shows the same code. If it doesn't, cancel: something else may be on the network." : {
+      "comment" : "Security check while pairing: the user compares the 6-digit code shown here with the one on the other Mac (argument is its name). Keep the warning explicit.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prüfe, ob %@ denselben Code anzeigt. Falls nicht, brich ab: Ein anderes Gerät im Netzwerk könnte sich dazwischengeschaltet haben."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comprueba que %@ muestre el mismo código. Si no es así, cancela: otro dispositivo de la red podría estar interfiriendo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vérifiez que %@ affiche le même code. Sinon, annulez : un autre appareil du réseau pourrait s'être interposé."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@に同じコードが表示されていることを確認してください。一致しない場合はキャンセルしてください。ネットワーク上の別のデバイスが割り込んでいる可能性があります。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verifique se %@ mostra o mesmo código. Se não mostrar, cancele: outro dispositivo na rede pode estar interferindo."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请确认 %@ 上显示的代码与此相同。如果不同，请取消：网络上可能有其他设备在干扰。"
+          }
+        }
+      }
+    },
     "Check the current status of Glance, including time until next break." : {
       "localizations" : {
         "de" : {
@@ -5664,6 +5868,87 @@
         }
       }
     },
+    "Choose Pair on %@ to continue." : {
+      "comment" : "Pairing sheet message; argument is the other Mac's name",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wähle auf %@ „Koppeln“, um fortzufahren."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige «Vincular» en %@ para continuar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez « Jumeler » sur %@ pour continuer."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "続けるには、%@で「ペアリング」を選択してください。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolha “Emparelhar” em %@ para continuar."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在 %@ 上选择“配对”以继续。"
+          }
+        }
+      }
+    },
+    "Codes Match" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codes stimmen überein"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los códigos coinciden"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les codes correspondent"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コードが一致"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Os códigos coincidem"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "代码一致"
+          }
+        }
+      }
+    },
     "Color" : {
       "localizations" : {
         "de" : {
@@ -5740,6 +6025,88 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "为短休息和长休息的开始与结束分别设置不同的声音。"
+          }
+        }
+      }
+    },
+    "Connected" : {
+      "comment" : "Status of another Mac in the Sync settings",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verbunden"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conectado"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connecté"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接続済み"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conectado"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已连接"
+          }
+        }
+      }
+    },
+    "Connecting…" : {
+      "comment" : "Status of another Mac in the Sync settings",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verbinden …"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conectando…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connexion…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接続中…"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conectando…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在连接…"
           }
         }
       }
@@ -5860,6 +6227,47 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "无法检查更新。请稍后再试。"
+          }
+        }
+      }
+    },
+    "Couldn't pair with “%@”" : {
+      "comment" : "Pairing sheet title; argument is the other Mac's name",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Koppeln mit „%@“ fehlgeschlagen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo vincular con “%@”"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de jumeler avec « %@ »"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」とペアリングできませんでした"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível emparelhar com “%@”"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法与“%@”配对"
           }
         }
       }
@@ -6825,6 +7233,47 @@
         }
       }
     },
+    "Do the codes match?" : {
+      "comment" : "Pairing sheet title while comparing the 6-digit security code shown on both Macs",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stimmen die Codes überein?"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Coinciden los códigos?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les codes correspondent-ils ?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コードは一致していますか？"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Os códigos coincidem?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "代码是否一致？"
+          }
+        }
+      }
+    },
     "Don't show breaks while I'm typing, dragging, or dictating" : {
       "localizations" : {
         "de" : {
@@ -6861,6 +7310,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在我打字、拖移或听写时不显示休息"
+          }
+        }
+      }
+    },
+    "Done" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fertig"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OK"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminé"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完了"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OK"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完成"
           }
         }
       }
@@ -9486,7 +9975,7 @@
       }
     },
     "Idle" : {
-      "comment" : "Current state, shown in the menu bar popover\nMenu bar text while the user is away",
+      "comment" : "Another Mac's state, shown in the Other Macs list\nCurrent state, shown in the menu bar popover\nMenu bar text while the user is away",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -9562,6 +10051,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "闲置检测"
+          }
+        }
+      }
+    },
+    "Ignore" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ignorieren"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ignorar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ignorer"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無視"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ignorar"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "忽略"
           }
         }
       }
@@ -10009,6 +10538,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "快结束时允许提前结束休息"
+          }
+        }
+      }
+    },
+    "Local network only. Nothing leaves your network." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nur im lokalen Netzwerk. Nichts verlässt dein Netzwerk."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solo red local. Nada sale de tu red."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Réseau local uniquement. Rien ne quitte votre réseau."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ローカルネットワークのみ。データがネットワーク外に出ることはありません。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Somente rede local. Nada sai da sua rede."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅限本地网络。任何数据都不会离开你的网络。"
           }
         }
       }
@@ -10617,6 +11186,87 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "移开视线，让眼睛休息一下"
+          }
+        }
+      }
+    },
+    "Looking for other Macs running glance…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Suche nach anderen Macs mit glance …"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Buscando otros Mac con glance…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recherche d'autres Mac exécutant glance…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "glanceを実行中のほかのMacを探しています…"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Procurando outros Macs com o glance…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在查找运行 glance 的其他 Mac…"
+          }
+        }
+      }
+    },
+    "Lost the connection to %@." : {
+      "comment" : "Why pairing failed; argument is the other Mac's name",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verbindung zu %@ verloren."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se perdió la conexión con %@."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connexion à %@ perdue."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@との接続が切断されました。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A conexão com %@ foi perdida."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "与 %@ 的连接已断开。"
           }
         }
       }
@@ -11385,6 +12035,87 @@
         }
       }
     },
+    "Nearby, Not Paired" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In der Nähe, nicht gekoppelt"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cerca, sin vincular"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "À proximité, non jumelés"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "近く（未ペアリング）"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Por perto, não emparelhados"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "附近，未配对"
+          }
+        }
+      }
+    },
+    "Needs a glance update" : {
+      "comment" : "Status of another Mac in the Sync settings",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Braucht ein glance-Update"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Necesita actualizar glance"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mise à jour de glance requise"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "glanceのアップデートが必要"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Precisa atualizar o glance"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需要更新 glance"
+          }
+        }
+      }
+    },
     "Next" : {
       "localizations" : {
         "de" : {
@@ -11666,6 +12397,46 @@
         }
       }
     },
+    "No paired Macs yet. Pair one below to see its countdown here." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Noch keine gekoppelten Macs. Kopple unten einen Mac, um hier seinen Countdown zu sehen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aún no hay Mac vinculados. Vincula uno abajo para ver aquí su cuenta atrás."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aucun Mac jumelé pour l'instant. Jumelez-en un ci-dessous pour voir son compte à rebours ici."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ペアリング済みのMacはまだありません。下でペアリングすると、そのMacのカウントダウンがここに表示されます。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nenhum Mac emparelhado ainda. Emparelhe um abaixo para ver a contagem regressiva dele aqui."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "还没有已配对的 Mac。在下方配对一台，即可在这里看到它的倒计时。"
+          }
+        }
+      }
+    },
     "None" : {
       "localizations" : {
         "de" : {
@@ -11702,6 +12473,129 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "无"
+          }
+        }
+      }
+    },
+    "Not nearby" : {
+      "comment" : "Status of another Mac in the Sync settings",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nicht in der Nähe"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No está cerca"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pas à proximité"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "近くにありません"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não está por perto"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不在附近"
+          }
+        }
+      }
+    },
+    "Not paired on that Mac" : {
+      "comment" : "Status of another Mac in the Sync settings",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auf dem anderen Mac nicht gekoppelt"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No vinculado en ese Mac"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non jumelé sur l'autre Mac"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "相手のMacでペアリングされていません"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não emparelhado no outro Mac"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "对方 Mac 上未配对"
+          }
+        }
+      }
+    },
+    "Now choose Codes Match on %@." : {
+      "comment" : "Pairing sheet message; argument is the other Mac's name",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wähle jetzt auf %@ „Codes stimmen überein“."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ahora elige «Los códigos coinciden» en %@."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez maintenant « Les codes correspondent » sur %@."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "次に、%@で「コードが一致」を選択してください。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agora escolha “Os códigos coincidem” em %@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "现在请在 %@ 上选择“代码一致”。"
           }
         }
       }
@@ -11788,6 +12682,47 @@
         }
       }
     },
+    "Off schedule" : {
+      "comment" : "Another Mac's state, shown in the Other Macs list",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Außerhalb des Zeitplans"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fuera de horario"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hors horaires"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スケジュール外"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fora do horário"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不在设定时段"
+          }
+        }
+      }
+    },
     "Office Hours" : {
       "localizations" : {
         "de" : {
@@ -11824,6 +12759,128 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "办公时间"
+          }
+        }
+      }
+    },
+    "On break" : {
+      "comment" : "Another Mac's state, shown in the Other Macs list",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In der Pause"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En descanso"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En pause"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "休憩中"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Em intervalo"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "休息中"
+          }
+        }
+      }
+    },
+    "Only Macs you pair can see this Mac's countdown or share breaks with it, and everything paired Macs send each other is encrypted. Other Macs on this network running glance with sync on see this Mac's name, nothing else." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nur gekoppelte Macs können den Countdown dieses Macs sehen oder Pausen mit ihm teilen, und alles, was gekoppelte Macs einander senden, ist verschlüsselt. Andere Macs in diesem Netzwerk, auf denen glance mit aktivierter Synchronisierung läuft, sehen nur den Namen dieses Macs."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solo los Mac que vincules pueden ver la cuenta atrás de este Mac o compartir descansos con él, y todo lo que se envían los Mac vinculados está cifrado. Otros Mac de esta red que ejecuten glance con la sincronización activada solo ven el nombre de este Mac."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seuls les Mac que vous jumelez peuvent voir le compte à rebours de ce Mac ou partager des pauses avec lui, et tout ce que les Mac jumelés s'envoient est chiffré. Les autres Mac de ce réseau exécutant glance avec la synchronisation activée ne voient que le nom de ce Mac."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このMacのカウントダウンを見たり休憩を共有したりできるのは、ペアリングしたMacだけです。ペアリングしたMac同士の通信はすべて暗号化されます。このネットワーク上で同期をオンにしてglanceを実行しているほかのMacに見えるのは、このMacの名前だけです。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Somente Macs que você emparelhar podem ver a contagem regressiva deste Mac ou compartilhar intervalos com ele, e tudo o que Macs emparelhados enviam entre si é criptografado. Outros Macs nesta rede executando o glance com a sincronização ativada veem apenas o nome deste Mac."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只有你配对的 Mac 才能看到这台 Mac 的倒计时或与它共享休息，且已配对 Mac 之间发送的所有内容均经过加密。此网络上开启了同步并运行 glance 的其他 Mac 只能看到这台 Mac 的名称。"
+          }
+        }
+      }
+    },
+    "Only pair if you started this on %@. Next, you'll compare a code on both Macs." : {
+      "comment" : "Pairing sheet message; argument is the other Mac's name",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopple nur, wenn du das auf %@ gestartet hast. Danach vergleichst du einen Code auf beiden Macs."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vincula solo si iniciaste esto en %@. Después, compararás un código en ambos Mac."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ne jumelez que si vous avez lancé cette opération sur %@. Vous comparerez ensuite un code sur les deux Mac."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@でこの操作を開始した場合にのみペアリングしてください。次に、両方のMacでコードを照合します。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Só emparelhe se você iniciou isto em %@. Em seguida, você vai comparar um código nos dois Macs."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅当你是在 %@ 上发起此操作时才进行配对。接下来，你将在两台 Mac 上比对代码。"
           }
         }
       }
@@ -12028,6 +13085,46 @@
         }
       }
     },
+    "Other Macs" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Andere Macs"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otros Mac"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Autres Mac"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ほかのMac"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Outros Macs"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其他 Mac"
+          }
+        }
+      }
+    },
     "Outside schedule" : {
       "comment" : "Current state, shown in the menu bar popover",
       "localizations" : {
@@ -12065,6 +13162,330 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "不在设定时段"
+          }
+        }
+      }
+    },
+    "Pair" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Koppeln"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vincular"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jumeler"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ペアリング"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Emparelhar"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配对"
+          }
+        }
+      }
+    },
+    "Pair Again" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erneut koppeln"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volver a vincular"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jumeler à nouveau"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "再ペアリング"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Emparelhar de novo"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新配对"
+          }
+        }
+      }
+    },
+    "Pair…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Koppeln …"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vincular…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jumeler…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ペアリング…"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Emparelhar…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配对…"
+          }
+        }
+      }
+    },
+    "Paired Macs" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gekoppelte Macs"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac vinculados"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac jumelés"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ペアリング済みのMac"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Macs emparelhados"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已配对的 Mac"
+          }
+        }
+      }
+    },
+    "Paired with “%@”" : {
+      "comment" : "Pairing sheet title; argument is the other Mac's name",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mit „%@“ gekoppelt"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vinculado con “%@”"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jumelé avec « %@ »"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」とペアリングしました"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Emparelhado com “%@”"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已与“%@”配对"
+          }
+        }
+      }
+    },
+    "Pairing took too long." : {
+      "comment" : "Why pairing failed",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Koppeln hat zu lange gedauert."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La vinculación tardó demasiado."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le jumelage a pris trop de temps."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ペアリングに時間がかかりすぎました。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O emparelhamento demorou demais."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配对用时过长。"
+          }
+        }
+      }
+    },
+    "Pairing was cancelled on %@." : {
+      "comment" : "Why pairing failed; argument is the other Mac's name",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Koppeln wurde auf %@ abgebrochen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se canceló la vinculación en %@."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le jumelage a été annulé sur %@."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@でペアリングがキャンセルされました。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O emparelhamento foi cancelado em %@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 上已取消配对。"
+          }
+        }
+      }
+    },
+    "Pairing with “%@”" : {
+      "comment" : "Pairing sheet title; argument is the other Mac's name",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopplung mit „%@“"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vinculando con “%@”"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jumelage avec « %@ »"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」とペアリング中"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Emparelhando com “%@”"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在与“%@”配对"
           }
         }
       }
@@ -12631,7 +14052,7 @@
       }
     },
     "Paused" : {
-      "comment" : "Current state, shown in the menu bar popover\nMenu bar text while breaks are paused",
+      "comment" : "Another Mac's state, shown in the Other Macs list\nCurrent state, shown in the menu bar popover\nMenu bar text while breaks are paused",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -16290,6 +17711,46 @@
         }
       }
     },
+    "Show breaks from my other Macs" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pausen von meinen anderen Macs anzeigen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar descansos de mis otros Mac"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afficher les pauses de mes autres Mac"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ほかのMacの休憩を表示"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar intervalos dos meus outros Macs"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示来自我其他 Mac 的休息"
+          }
+        }
+      }
+    },
     "Show countdown timer in menu bar" : {
       "localizations" : {
         "de" : {
@@ -18266,6 +19727,46 @@
         }
       }
     },
+    "Sync" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Synchronisierung"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sincronización"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Synchronisation"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同期"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sincronização"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同步"
+          }
+        }
+      }
+    },
     "Sync breaks to a Focus" : {
       "localizations" : {
         "de" : {
@@ -18302,6 +19803,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "将休息同步到专注模式"
+          }
+        }
+      }
+    },
+    "Sync with my other Macs" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mit meinen anderen Macs synchronisieren"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sincronizar con mis otros Mac"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Synchroniser avec mes autres Mac"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ほかのMacと同期"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sincronizar com meus outros Macs"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "与我的其他 Mac 同步"
           }
         }
       }
@@ -18468,6 +20009,47 @@
         }
       }
     },
+    "The pairing couldn't be saved to the keychain." : {
+      "comment" : "Why pairing failed",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Kopplung konnte nicht im Schlüsselbund gesichert werden."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo guardar la vinculación en el llavero."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible d'enregistrer le jumelage dans le trousseau."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ペアリング情報をキーチェーンに保存できませんでした。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível salvar o emparelhamento nas Chaves."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法将配对信息存储到钥匙串。"
+          }
+        }
+      }
+    },
     "The Pomodoro technique: work for focused intervals, take short breaks between, and a long break after several cycles." : {
       "localizations" : {
         "de" : {
@@ -18504,6 +20086,47 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Pomodoro 工作法：专注工作一段时间，其间穿插短休息，完成数个周期后进行一次长休息。"
+          }
+        }
+      }
+    },
+    "The two Macs couldn't verify each other." : {
+      "comment" : "Why pairing failed",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die beiden Macs konnten sich nicht gegenseitig verifizieren."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los dos Mac no pudieron verificarse entre sí."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les deux Mac n'ont pas pu se vérifier mutuellement."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2台のMacが互いを確認できませんでした。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Os dois Macs não conseguiram verificar um ao outro."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "两台 Mac 无法相互验证。"
           }
         }
       }
@@ -18584,6 +20207,87 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "这些颜色会在休息期间缓慢变化。开启“减弱动态效果”时会自动停用。"
+          }
+        }
+      }
+    },
+    "These Macs now see each other's countdowns, over an encrypted connection." : {
+      "comment" : "Pairing succeeded",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese Macs sehen jetzt gegenseitig ihre Countdowns – über eine verschlüsselte Verbindung."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ahora estos Mac ven la cuenta atrás del otro mediante una conexión cifrada."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ces Mac voient désormais leurs comptes à rebours respectifs, via une connexion chiffrée."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "これらのMacは、暗号化された接続を通じて互いのカウントダウンを確認できるようになりました。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agora estes Macs veem a contagem regressiva um do outro, por uma conexão criptografada."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这两台 Mac 现在可以通过加密连接看到彼此的倒计时。"
+          }
+        }
+      }
+    },
+    "This Mac" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Mac"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este Mac"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce Mac"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このMac"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este Mac"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这台 Mac"
           }
         }
       }
@@ -19311,6 +21015,46 @@
         }
       }
     },
+    "Turn on sync in glance on your other Macs too. If one still doesn't show up, make sure glance is allowed in System Settings → Privacy & Security → Local Network." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktiviere die Synchronisierung in glance auch auf deinen anderen Macs. Wenn einer trotzdem nicht erscheint, prüfe, ob glance unter „Systemeinstellungen“ → „Datenschutz & Sicherheit“ → „Lokales Netzwerk“ erlaubt ist."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activa también la sincronización en glance en tus otros Mac. Si alguno sigue sin aparecer, asegúrate de que glance esté permitido en Ajustes del Sistema → Privacidad y seguridad → Red local."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activez aussi la synchronisation dans glance sur vos autres Mac. Si l'un d'eux n'apparaît toujours pas, vérifiez que glance est autorisé dans Réglages Système → Confidentialité et sécurité → Réseau local."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ほかのMacでもglanceの同期をオンにしてください。それでも表示されないMacがある場合は、「システム設定」→「プライバシーとセキュリティ」→「ローカルネットワーク」でglanceが許可されていることを確認してください。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ative a sincronização do glance nos seus outros Macs também. Se algum ainda não aparecer, verifique se o glance está permitido em Ajustes do Sistema → Privacidade e Segurança → Rede Local."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "也请在你的其他 Mac 上打开 glance 的同步。如果仍有 Mac 没有出现，请确认已在“系统设置”→“隐私与安全性”→“本地网络”中允许 glance。"
+          }
+        }
+      }
+    },
     "Type" : {
       "localizations" : {
         "de" : {
@@ -19427,6 +21171,87 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "无限制"
+          }
+        }
+      }
+    },
+    "Unpair" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Entkoppeln"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desvincular"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dissocier"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ペアリング解除"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desemparelhar"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消配对"
+          }
+        }
+      }
+    },
+    "Unreachable" : {
+      "comment" : "Status of another Mac in the Sync settings",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nicht erreichbar"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inaccesible"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Injoignable"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接続できません"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inacessível"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法连接"
           }
         }
       }
@@ -19950,6 +21775,47 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "音量"
+          }
+        }
+      }
+    },
+    "Waiting for %@…" : {
+      "comment" : "Pairing sheet message; argument is the other Mac's name",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Warten auf %@ …"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esperando a %@…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En attente de %@…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@を待っています…"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aguardando %@…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在等待 %@…"
           }
         }
       }
