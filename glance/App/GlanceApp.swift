@@ -56,6 +56,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) lazy var sync: SyncCoordinator = makeSyncCoordinator()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // First: a new version just installed schedules its launch
+        // confirmation before anything else can go wrong.
+        UpdateManager.shared.start()
+
         // Prevent App Nap from throttling our timers — the whole app is timers.
         // Does not prevent the system from sleeping.
         appNapActivity = ProcessInfo.processInfo.beginActivity(
@@ -69,9 +73,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         wellness.start()
         windDown.start()
         setupGlobalShortcuts()
-        migrateSoundSettings()
+        // Migrations wait until a new version is confirmed: if the previous
+        // version is put back, it reads these settings as it left them.
+        UpdateManager.shared.afterLaunchConfirmed { [weak self] in
+            self?.migrateSoundSettings()
+        }
         setupSync()
-        UpdateManager.shared.start()
 
         // Onboarding (#11)
         if !settings.hasCompletedOnboarding {

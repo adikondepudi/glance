@@ -414,6 +414,36 @@ final class UpdateTests: XCTestCase {
                           TimeInterval(UpdateInstaller.launchConfirmationWindow))
     }
 
+    /// Settings migrations wait for a new version's launch to be confirmed:
+    /// if the previous version is put back, it finds its settings untouched.
+    func testMigrationsWaitForTheLaunchToBeConfirmed() {
+        var ran: [String] = []
+        let normal = LaunchConfirmationQueue()
+        normal.run { ran.append("normal launch") }
+        XCTAssertEqual(ran, ["normal launch"], "nothing to confirm: at once")
+
+        ran = []
+        let confirming = LaunchConfirmationQueue()
+        confirming.hold()
+        confirming.run { ran.append("sounds") }
+        confirming.run { ran.append("stats") }
+        XCTAssertEqual(ran, [])
+        confirming.confirmed()
+        XCTAssertEqual(ran, ["sounds", "stats"], "in order, once confirmed")
+        confirming.run { ran.append("later") }
+        XCTAssertEqual(ran, ["sounds", "stats", "later"])
+        confirming.confirmed()
+        XCTAssertEqual(ran, ["sounds", "stats", "later"], "never twice")
+
+        ran = []
+        let rolledBack = LaunchConfirmationQueue()
+        rolledBack.hold()
+        rolledBack.run { ran.append("sounds") }
+        rolledBack.abandon()
+        rolledBack.run { ran.append("late") }
+        XCTAssertEqual(ran, [], "the previous version is put back: never")
+    }
+
     func testInstallsAStagedUpdateAtLaunchOnlyWhenAllowed() {
         func installs(_ staged: String = "1.3.1", automatic: Bool = true, may: Bool = true, confirming: Bool = false) -> Bool {
             UpdateInstallTiming.installsStagedUpdateAtLaunch(v(staged), currentVersion: v("1.3.0"),

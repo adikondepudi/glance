@@ -62,6 +62,8 @@ class UpdateManager: ObservableObject {
     private var bundleLock: BundleLock?
     /// This is the new version, not yet confirmed as started.
     private var awaitingConfirmation: PendingUpdateLaunch?
+    /// Work held until this new version confirms its launch.
+    private let afterConfirmation = LaunchConfirmationQueue()
     /// The latest version the release feed returned at the last successful
     /// check this session; nil before one. A staged update installs only if
     /// it's exactly this version.
@@ -127,6 +129,14 @@ class UpdateManager: ObservableObject {
                 self?.checkForUpdates(silent: true)
             }
         }
+    }
+
+    /// Runs `work` once this launch is known to stay: at once, unless this is
+    /// a new version still confirming its launch — then after it confirms,
+    /// and never if the previous version is put back. For migrations that
+    /// change settings or stats the previous version would read.
+    func afterLaunchConfirmed(_ work: @escaping () -> Void) {
+        afterConfirmation.run(work)
     }
 
     /// Whether Update installs in place (true) or opens the release page.
@@ -545,6 +555,7 @@ class UpdateManager: ObservableObject {
         case .newVersion:
             guard let pending else { return }
             awaitingConfirmation = pending
+            afterConfirmation.hold()
             // Confirm once this version has run for a little while, so a crash
             // right after launch still brings the previous version back.
             scheduleConfirmation(pending, after: UpdateInstaller.launchConfirmationDelay, reclaimRollback: false)
@@ -575,6 +586,7 @@ class UpdateManager: ObservableObject {
         switch finishConfirmation(pending, reclaimRollback: reclaimRollback) {
         case .confirmed:
             awaitingConfirmation = nil
+            afterConfirmation.confirmed()
         case .waiting:
             // The helper gave up on this version and ran the previous one to
             // put itself back, which stops this copy. Still running after
@@ -583,6 +595,7 @@ class UpdateManager: ObservableObject {
             scheduleConfirmation(pending, after: UpdateInstaller.rollbackGrace, reclaimRollback: true)
         case .restored:
             awaitingConfirmation = nil
+            afterConfirmation.abandon()
             NSApp.terminate(nil)
         }
     }

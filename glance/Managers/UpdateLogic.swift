@@ -542,3 +542,35 @@ enum UpdateCompatibility {
     }
 }
 
+// MARK: - After the launch is confirmed
+
+/// Work that waits until this launch of a new version is confirmed, such as
+/// settings migrations: if the previous version is put back, it must find its
+/// settings as it left them. Without an update to confirm, work runs at once.
+/// Used on the main thread only.
+final class LaunchConfirmationQueue {
+    /// nil once confirmed (or with nothing to confirm).
+    private var waiting: [() -> Void]?
+
+    /// This launch is a new version waiting to confirm.
+    func hold() {
+        if waiting == nil { waiting = [] }
+    }
+
+    func run(_ work: @escaping () -> Void) {
+        if waiting != nil { waiting?.append(work) } else { work() }
+    }
+
+    /// Confirmed: run what waited.
+    func confirmed() {
+        let work = waiting ?? []
+        waiting = nil
+        work.forEach { $0() }
+    }
+
+    /// The previous version is being put back: this copy quits, and what
+    /// waited never runs.
+    func abandon() {
+        if waiting != nil { waiting = [] }
+    }
+}
