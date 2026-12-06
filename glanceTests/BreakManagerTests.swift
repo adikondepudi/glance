@@ -41,6 +41,8 @@ final class BreakManagerTests: XCTestCase {
         "hasCompletedOnboarding", "customMessages", "movementMessages",
         "idleDetectionEnabled", "idleThresholdSeconds",
         "focusSyncEnabled", "focusSyncStartShortcut", "focusSyncEndShortcut",
+        "resetWellnessAfterBreak", "blinkReminderEnabled", "blinkReminderInterval",
+        "postureReminderEnabled", "postureReminderInterval", "customReminders",
     ]
 
     /// Redirects StatsManager's on-disk persistence to a per-run scratch
@@ -1058,5 +1060,52 @@ final class BreakManagerTests: XCTestCase {
         bm.backToWork()
         XCTAssertEqual(bm.breaksSinceLongBreak, 0)
         XCTAssertFalse(bm.isLongBreakDue)
+    }
+
+    // MARK: - wellness reminders after a break
+
+    /// Puts blink (10 min), posture (30 min), and one 10-minute custom
+    /// reminder 6 minutes into their countdowns, then completes a short break.
+    private func completeBreakWithWellnessRunning() -> (wellness: WellnessManager, water: CustomReminder) {
+        let wellness = WellnessManager.shared
+        settings.blinkReminderEnabled = true
+        settings.blinkReminderInterval = 10
+        settings.postureReminderEnabled = true
+        settings.postureReminderInterval = 30
+        let water = CustomReminder(title: "Water", intervalMinutes: 10)
+        settings.customReminders = [water]
+        settings.shortBreakDuration = 3
+        bm.resetForTesting()
+
+        wellness.resetTimers()
+        let start = Date()
+        _ = wellness.tickForTesting(.away, at: start)
+        for minute in 1...6 {
+            _ = wellness.tickForTesting(.active, at: start + TimeInterval(minute * 60))
+        }
+        XCTAssertEqual(wellness.timeRemainingForTesting(.blink), 4 * 60)
+
+        bm.startBreak(isLong: false)
+        for _ in 0..<3 { bm.breakTick() }
+        XCTAssertEqual(bm.state, .working)
+        return (wellness, water)
+    }
+
+    func testCompletedBreakRestartsWellnessRemindersWhenEnabled() {
+        settings.resetWellnessAfterBreak = true
+        let (wellness, water) = completeBreakWithWellnessRunning()
+
+        XCTAssertEqual(wellness.timeRemainingForTesting(.blink), 10 * 60)
+        XCTAssertEqual(wellness.timeRemainingForTesting(.posture), 30 * 60)
+        XCTAssertEqual(wellness.timeRemainingForTesting(customReminder: water.id), 10 * 60)
+    }
+
+    func testCompletedBreakKeepsWellnessCountdownsWhenResetIsOff() {
+        settings.resetWellnessAfterBreak = false
+        let (wellness, water) = completeBreakWithWellnessRunning()
+
+        XCTAssertEqual(wellness.timeRemainingForTesting(.blink), 4 * 60)
+        XCTAssertEqual(wellness.timeRemainingForTesting(.posture), 24 * 60)
+        XCTAssertEqual(wellness.timeRemainingForTesting(customReminder: water.id), 4 * 60)
     }
 }
