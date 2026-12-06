@@ -36,10 +36,15 @@ final class LocalizationTests: XCTestCase {
     }
 
     /// (variant, state, value) for each string unit in one localization;
-    /// variant is "" for a plain string or the plural category.
+    /// variant is "" for a plain string or an App Shortcut phrase, or the
+    /// plural category.
     private func units(_ localization: [String: Any]) -> [(variant: String, state: String?, value: String?)] {
         if let unit = localization["stringUnit"] as? [String: Any] {
             return [("", unit["state"] as? String, unit["value"] as? String)]
+        }
+        if let set = localization["stringSet"] as? [String: Any] {
+            let values = set["values"] as? [String] ?? []
+            return values.isEmpty ? [("", nil, nil)] : values.map { ("", set["state"] as? String, $0) }
         }
         let plural = (localization["variations"] as? [String: Any])?["plural"] as? [String: [String: Any]] ?? [:]
         return plural.map { category, variant in
@@ -91,6 +96,19 @@ final class LocalizationTests: XCTestCase {
 
     func testInfoPlistCatalogIsCompleteInEveryLanguage() throws {
         try checkCatalog("InfoPlist.xcstrings")
+    }
+
+    func testAppShortcutPhrasesAreCompleteInEveryLanguage() throws {
+        try checkCatalog("AppShortcuts.xcstrings")
+        // Siri only accepts phrases that name the app.
+        for (key, entry) in try strings(inCatalog: "AppShortcuts.xcstrings") {
+            let localizations = entry["localizations"] as? [String: [String: Any]] ?? [:]
+            for language in Self.languages {
+                for unit in units(localizations[language] ?? [:]) {
+                    XCTAssert(unit.value?.contains("${applicationName}") == true, "\(language): \(key) → \(unit.value ?? "nil")")
+                }
+            }
+        }
     }
 
     func testFormatArgumentComparison() {
