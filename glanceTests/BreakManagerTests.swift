@@ -246,6 +246,37 @@ final class BreakManagerTests: XCTestCase {
         bm.postponeBreak(seconds: 30)
         XCTAssertEqual(bm.postponeCountToday, 2)
         XCTAssertFalse(bm.canPostpone, "should stop allowing postpones once the daily max is reached")
+
+        // The global ⌘⇧1/⌘⇧5 shortcuts call postponeBreak directly, with no
+        // disabled button in front of them — the limit must hold there too.
+        bm.postponeBreak(seconds: 300)
+        XCTAssertEqual(bm.postponeCountToday, 2, "a postpone past the daily max must be refused")
+        XCTAssertEqual(bm.secondsUntilBreak, 30, "a refused postpone must not move the countdown")
+    }
+
+    /// ⌘⇧1/⌘⇧5 work in every state. Mid-break, postponing used to flip the
+    /// state to `.working` while the break timer kept running; when that timer
+    /// reached the break's length it "completed" the break and reset the
+    /// countdown the postpone had just set. From a pause it silently resumed.
+    func testPostponeOnlyAppliesToAnUpcomingBreak() {
+        settings.shortBreakInterval = 10 // 600s
+        settings.shortBreakDuration = 20
+        bm.resetForTesting()
+
+        bm.startBreakNow()
+        for _ in 0..<5 { bm.breakTick() }
+        bm.postponeBreak(seconds: 300)
+        XCTAssertEqual(bm.state, .onBreak(isLong: false), "a running break can't be postponed (snooze extends it instead)")
+        XCTAssertEqual(bm.postponeCountToday, 0, "a refused postpone must not count against the daily limit")
+
+        for _ in 0..<15 { bm.breakTick() }
+        XCTAssertEqual(bm.state, .working)
+        XCTAssertEqual(bm.secondsUntilBreak, 600)
+
+        bm.pauseByUser()
+        bm.postponeBreak(seconds: 60)
+        XCTAssertEqual(bm.state, .paused, "postponing must not silently end a pause")
+        XCTAssertEqual(bm.postponeCountToday, 0)
     }
 
     func testPostponeIsUnlimitedWhenMaxIsZero() {

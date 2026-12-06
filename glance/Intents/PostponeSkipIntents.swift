@@ -12,6 +12,10 @@ struct PostponeBreakIntent: AppIntent {
         guard state == .working || state == .reminding else {
             throw GlanceIntentError.notWorking
         }
+        let canPostpone = await MainActor.run { BreakManager.shared.canPostpone }
+        guard canPostpone else {
+            throw GlanceIntentError.postponeLimitReached
+        }
         let seconds = duration.rawValue
         await MainActor.run { BreakManager.shared.postponeBreak(seconds: seconds) }
 

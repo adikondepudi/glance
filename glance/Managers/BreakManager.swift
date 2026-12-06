@@ -450,7 +450,14 @@ class BreakManager: ObservableObject {
         endBreak(isLong: isLong)
     }
 
+    /// Pushes the upcoming break back. Only an upcoming break can be postponed:
+    /// the global ⌘⇧1/⌘⇧5 shortcuts reach here in any state, and mid-break this
+    /// used to flip to `.working` while the break timer kept running (its
+    /// completion then wiped the postponed countdown), or silently end a pause.
+    /// A running break is extended with `snoozeBreak(extraSeconds:)` instead.
+    /// The daily limit is enforced here too, not just by disabled buttons.
     func postponeBreak(seconds: Int) {
+        guard state == .working || state == .reminding, canPostpone else { return }
         workTimer?.invalidate()
         NotificationCenter.default.post(name: .dismissBreakReminder, object: nil)
         postponeCountToday += 1
