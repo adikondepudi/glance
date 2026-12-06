@@ -8,6 +8,7 @@ BUILD_DIR="./build"
 RELEASE_DIR="./release"
 APP_PATH="${BUILD_DIR}/Build/Products/Release/${APP_NAME}.app"
 ENTITLEMENTS="glance/glance.entitlements"
+NOTARIZED=false
 
 # --no-upload: skip the GitHub-release section (build + sign/notarize only, for dry runs)
 NO_UPLOAD=false
@@ -24,15 +25,37 @@ for arg in "$@"; do
     esac
 done
 
+if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "Couldn't read a MAJOR.MINOR.PATCH MARKETING_VERSION from project.yml (got '${VERSION}')."
+    exit 1
+fi
+
+# Look for a "Developer ID Application" signing identity. SIGN_IDENTITY overrides detection.
+if [ -z "${SIGN_IDENTITY:-}" ]; then
+    SIGN_IDENTITY=$(security find-identity -v -p codesigning 2>/dev/null | grep "Developer ID Application" | head -1 | sed -E 's/.*"(.+)"/\1/')
+fi
+
+# Installed copies only update to a Developer ID signed, notarized build, so
+# never publish anything else. Unsigned builds are for --no-upload dry runs.
+if [ -z "$SIGN_IDENTITY" ] && [ "$NO_UPLOAD" != true ]; then
+    echo "No 'Developer ID Application' signing identity found."
+    echo "A release must be signed and notarized. For an unsigned local build, use: $0 --no-upload"
+    echo "See RELEASING.md for the one-time Apple Developer / notarization setup."
+    exit 1
+fi
+
 echo "=== Building Glance v${VERSION} ==="
 echo ""
 
-# Generate Xcode project if needed
-if [ ! -f "${APP_NAME}.xcodeproj/project.pbxproj" ]; then
-    echo "Generating Xcode project..."
-    xcodegen generate
-    echo ""
+# Always regenerate: a stale glance.xcodeproj would build the previous
+# MARKETING_VERSION (and miss new files) under this version's name.
+if ! command -v xcodegen &> /dev/null; then
+    echo "xcodegen not found. Install with: brew install xcodegen"
+    exit 1
 fi
+echo "Generating Xcode project..."
+xcodegen generate
+echo ""
 
 # Build
 echo "Compiling..."
@@ -56,10 +79,15 @@ rm "$BUILD_LOG"
 echo ""
 echo "Build succeeded."
 
-# Look for a "Developer ID Application" signing identity. SIGN_IDENTITY overrides detection.
-if [ -z "${SIGN_IDENTITY:-}" ]; then
-    SIGN_IDENTITY=$(security find-identity -v -p codesigning 2>/dev/null | grep "Developer ID Application" | head -1 | sed -E 's/.*"(.+)"/\1/')
+# The DMG and tag are named after VERSION, and the updater rejects a download
+# whose app version doesn't match its release, so they must agree.
+BUILT_VERSION=$(plutil -extract CFBundleShortVersionString raw -o - "${APP_PATH}/Contents/Info.plist" 2>/dev/null || true)
+if [ "$BUILT_VERSION" != "$VERSION" ]; then
+    echo ""
+    echo "Version mismatch: project.yml says ${VERSION}, but the built app is '${BUILT_VERSION}'."
+    exit 1
 fi
+echo "Built app version: ${BUILT_VERSION}"
 
 if [ -n "$SIGN_IDENTITY" ]; then
     echo ""
@@ -72,7 +100,7 @@ if [ -n "$SIGN_IDENTITY" ]; then
     echo "App signed."
 else
     echo ""
-    echo "No 'Developer ID Application' signing identity found — building unsigned (ad-hoc) as before."
+    echo "No 'Developer ID Application' signing identity found — building unsigned (ad-hoc) for a local dry run."
     echo "See RELEASING.md for one-time Apple Developer / notarization setup."
 fi
 
@@ -179,6 +207,7 @@ if [ -n "$SIGN_IDENTITY" ]; then
         exit 1
     fi
 
+    NOTARIZED=true
     echo "DMG signed, notarized, and stapled."
     echo ""
 fi
@@ -188,6 +217,12 @@ if [ "$NO_UPLOAD" = true ]; then
     echo ""
     echo "=== Done ==="
     exit 0
+fi
+
+# Belt and braces: the identity check above should make this unreachable.
+if [ "$NOTARIZED" != true ]; then
+    echo "Refusing to publish: this build isn't Developer ID signed and notarized."
+    exit 1
 fi
 
 # Upload to GitHub

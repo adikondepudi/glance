@@ -45,11 +45,11 @@ Glance runs as a menu bar app — look for the icon in the top-right of your scr
 
 **Focus Sync** — Optionally sync breaks to an iOS/macOS Focus mode via Shortcuts, so every Apple device you own reflects break state. See [Sync breaks to your other devices](#sync-breaks-to-your-other-devices-focus) below.
 
-**Mac Sync** — Optionally sync with your other Macs running glance on the same local network: see their countdowns, and take breaks together. A break that starts on one Mac shows on the others, and skipping it on any Mac ends it everywhere. Pair each Mac once by comparing a 6-digit code; only paired Macs share anything, over an encrypted connection. Works over Wi-Fi, Ethernet or Thunderbolt Bridge, and reconnects on its own after sleep or a network change. Off by default; nothing leaves your network.
+**Mac Sync** — Optionally sync with your other Macs running glance on the same local network: see their countdowns, and take breaks together. A break that starts on one Mac shows on the others, and skipping it on any Mac ends it everywhere. Pair each Mac once by comparing a 6-digit code. Your breaks and timers go only to paired Macs, encrypted. While sync is on, devices on the same network can see this Mac's name, its Glance version and a random ID, so your Macs can find each other. Works over Wi-Fi, Ethernet or Thunderbolt Bridge, and reconnects on its own after sleep or a network change. Off by default; sync stays on your local network.
 
 **Keyboard Shortcuts** — `Cmd+Shift+B` to start a break, `Cmd+Shift+P` to pause/resume.
 
-**Updates** — Updates itself in one click, or on its own while you're away (never during a break). Each update's Developer ID signature is checked before it's installed.
+**Updates** — Updates itself in one click. Can also install updates on its own when you step away or quit (off by default; never during a break). Only installs updates signed by the Glance developer.
 
 **Lightweight** — About 20 MB of memory and under 0.1% of one CPU core while idle (measured on an M1 Pro, macOS 27).
 
@@ -75,9 +75,13 @@ Glance never sets Focus directly and never blocks anything on this working — i
 
 ## Updating
 
-Glance checks for updates automatically on launch and periodically in the background. When a new version is available, you'll see a notification with a link to download it.
+Glance asks GitHub for the latest release when it starts and every six hours. Checking for and downloading updates is the only time Glance connects to the internet. When a new version is out, the Glance menu shows it with an **Update** button: one click downloads the update, installs it and reopens Glance. Your settings and stats are kept.
 
-Your settings and stats are preserved when you update — just replace the app in your Applications folder.
+To have updates install on their own, turn on **Install updates automatically** in Settings → General (off by default). Glance then downloads new versions in the background and installs them when you step away from your Mac or quit Glance, never during a break.
+
+Glance only installs an update signed by the Glance developer. A copy that can't update itself, such as one you built yourself or one in a folder you can't write to, opens the release page instead so you can download the new version.
+
+If you installed with Homebrew, you can also update with `brew upgrade --cask adikondepudi/tap/glance`.
 
 ## Requirements
 
@@ -94,11 +98,11 @@ xcodegen generate
 ./build.sh
 ```
 
-To create a distributable DMG:
+To create a DMG for local testing:
 
 ```bash
 # Optional: brew install create-dmg (for a nicer DMG layout)
-./release.sh
+./release.sh --no-upload
 ```
 
 Requires Xcode 15+ with command line tools.
