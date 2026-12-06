@@ -76,7 +76,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     // coordinator needs is handed to it here.
     private func makeSyncCoordinator() -> SyncCoordinator {
         let breaks = breakManager
-        return SyncCoordinator(
+        let coordinator = SyncCoordinator(
             transport: BonjourSyncTransport(),
             deviceID: { SyncIdentity.deviceID() },
             deviceName: SyncDeviceName.resolve(custom: settings.syncDeviceName),
@@ -87,6 +87,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                               breakSecondsRemaining: breaks.currentBreakDuration - breaks.secondsIntoBreak)
             }
         )
+        coordinator.mirrorBreaks(breaks, showsRemoteBreaks: { [settings] in settings.syncShowRemoteBreaks })
+        return coordinator
     }
 
     private func setupSync() {

@@ -19,6 +19,13 @@ struct SyncTab: View {
                               prompt: Text(SyncDeviceName.computerName))
                 }
 
+                Section("Breaks") {
+                    Toggle("Show breaks from my other Macs", isOn: $settings.syncShowRemoteBreaks)
+                    Text("A break that starts on another Mac starts here too, with the same time left, and skipping or ending it on any Mac ends it everywhere. Breaks from other Macs don't show while this Mac is paused, idle or outside its schedule.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
                 Section("Nearby Macs") {
                     if sync.peers.isEmpty {
                         HStack(spacing: 8) {
@@ -38,7 +45,7 @@ struct SyncTab: View {
                 }
 
                 Section {
-                    Text("For now, your Macs only show each other's countdowns. Any Mac on this network running glance with sync on can see this Mac's name and countdown — nothing else.")
+                    Text("Any Mac on this network running glance with sync on can see this Mac's name and countdown, and share breaks with it — nothing else.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
