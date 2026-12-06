@@ -543,8 +543,8 @@ final class SyncBreakMirrorTests: XCTestCase {
             }
             return nil
         }
-        XCTAssertEqual(capabilities(from: idA), ["presence", "pairing", "breakMirror"])
-        XCTAssertEqual(capabilities(from: idB), ["presence", "pairing"])
+        XCTAssertEqual(capabilities(from: idA), ["presence", "pairing", "pairAgain", "breakMirror"])
+        XCTAssertEqual(capabilities(from: idB), ["presence", "pairing", "pairAgain"])
     }
 
     // MARK: - Pairing gates break events

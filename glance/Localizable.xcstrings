@@ -81,6 +81,47 @@
         }
       }
     },
+    "%@ has an older version of glance. Choose Pair Again here first, then on that Mac. Or update glance there." : {
+      "comment" : "Paired Mac that needs pairing again but runs an older glance, which only joins in if Pair Again is chosen here first; argument is its name",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auf %@ läuft eine ältere Version von glance. Wähle zuerst hier „Erneut koppeln“, dann auf dem anderen Mac. Oder aktualisiere glance dort."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ tiene una versión anterior de glance. Elige «Volver a vincular» primero aquí y después en ese Mac. O actualiza glance allí."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ utilise une ancienne version de glance. Choisissez d’abord « Jumeler à nouveau » ici, puis sur l’autre Mac. Ou mettez à jour glance sur celui-ci."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@のglanceは古いバージョンです。先にこのMacで「再ペアリング」を選択し、次にそのMacで選択してください。または、そのMacのglanceをアップデートしてください。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ tem uma versão mais antiga do glance. Escolha “Emparelhar de novo” aqui primeiro e depois naquele Mac. Ou atualize o glance nele."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 上的 glance 版本较旧。请先在这台 Mac 上选择“重新配对”，然后在那台 Mac 上选择。或者在那台 Mac 上更新 glance。"
+          }
+        }
+      }
+    },
     "Couldn't update Glance" : {
       "comment" : "An update failed to download or install",
       "localizations" : {

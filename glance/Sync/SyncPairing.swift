@@ -16,10 +16,14 @@ import CryptoKit
 //
 // Pair Again uses the same exchange. A Mac that already holds a pairing with
 // the other never prompts for its request (anyone can claim a DeviceID in the
-// clear); the request waits until that Mac's user chooses Pair Again for it,
-// which answers it. If both users choose it at once, the lower DeviceID's
-// request goes ahead. The old key stays in use until the new pairing
-// finishes, and is put back if it doesn't (see SyncPairingProblem).
+// clear); the request waits there for minutes (pairAgainWaitTicks, as long as
+// the Mac that sent it waits) until that Mac's user chooses Pair Again for it,
+// which answers it, so the two clicks meet in either order. If both users
+// choose it at once, the lower DeviceID's request goes ahead. A 1.2 Mac turns
+// requests from a paired Mac down (it has no "pairAgain" capability), so Pair
+// Again with one sends nothing and answers its request once its user chooses
+// Pair Again there. The old key stays in use until the new pairing finishes,
+// and is put back if it doesn't (see SyncPairingProblem).
 //
 // Because the initiator commits before seeing the responder's key and nonce,
 // and the responder's nonce is fixed before the initiator reveals, a
@@ -301,8 +305,8 @@ struct SyncPairingState: Equatable {
     /// Whether Pair or Codes Match work yet: false for the first moments
     /// after each appears (`SyncCoordinator.pairingArmTicks`).
     var canRespond = false
-    /// Initiator: the other Mac says it already holds a pairing with this
-    /// one, so it gets no prompt; its user continues with Pair Again there.
+    /// The other Mac says it already holds a pairing with this one, so it
+    /// gets no prompt; its user continues with Pair Again there.
     var isPairAgain = false
 
     var code: String? {

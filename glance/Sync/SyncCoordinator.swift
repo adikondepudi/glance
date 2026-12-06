@@ -35,6 +35,10 @@ struct SyncPeer: Identifiable, Equatable {
     /// Set for a paired Mac that `needsPairing`, and for a nearby one that
     /// says it's paired with this Mac (`.unfinishedHere`). Display only.
     var pairingProblem: SyncPairingProblem?
+    /// It says it's paired with this Mac but runs a glance from before Pair
+    /// Again (1.2), which turns down requests from Macs it's paired with: Pair
+    /// Again has to be chosen here first, then there. Display only.
+    var olderGlanceHoldsPairing = false
 }
 
 /// Runs sync for this Mac: discovery, pairing, and presence. Keeps a table of
@@ -64,9 +68,22 @@ final class SyncCoordinator: ObservableObject {
     /// `unpairedTimeoutTicks` of silence, so dead or idle ones don't linger.
     static let unpairedKeepaliveTicks = 10
     static let unpairedTimeoutTicks = 30
-    static let capabilities = ["presence", "pairing"]
+    static let capabilities = ["presence", "pairing", pairAgainCapability]
+    /// Holds a Pair Again request from a paired Mac until this Mac's user
+    /// chooses Pair Again too. Builds without it (1.2) turn such requests
+    /// down, so Pair Again with one of them waits for its request instead.
+    static let pairAgainCapability = "pairAgain"
     /// A pairing must finish within this long, or both sides drop it.
     static let pairingTimeoutTicks = 60
+    /// Pair Again with a Mac that holds a pairing with this one: its user has
+    /// to choose Pair Again there too, so the request waits there this long
+    /// (no prompt), time to walk over, and this Mac waits as long. Once it's
+    /// answered, comparing the codes gets the usual `pairingTimeoutTicks`.
+    static let pairAgainWaitTicks = 300
+    /// Pair Again still answers a held request that ran out this recently
+    /// (two Macs' clocks drift a little), and the Mac that sent it waits
+    /// twice this beyond `pairAgainWaitTicks`, so that answer still finds it.
+    static let pairAgainGraceTicks = 10
     /// After a request this Mac's user didn't accept (ignored, or withdrawn,
     /// lost or timed out before anyone answered), or one that failed
     /// verification, new requests are declined without a prompt for this
@@ -195,7 +212,7 @@ final class SyncCoordinator: ObservableObject {
         let peerCommitment: Data?
         /// Initiator: from the start. Responder: once the user accepts.
         var session: SyncPairingSession?
-        let deadlineTick: Int
+        var deadlineTick: Int
         /// When the prompt on screen starts taking answers.
         var armedAtTick: Int
         /// This Mac's user started it (Pair, Pair Again), rather than
@@ -209,6 +226,14 @@ final class SyncCoordinator: ObservableObject {
         var keyWritten = false
         /// What the key store held for the peer before, restored on rollback.
         var previousKey: SymmetricKey?
+        /// Initiator: the other Mac holds the request until its user chooses
+        /// Pair Again (`pairAgainWaitTicks`), not the usual deadline.
+        var waitsForPairAgain = false
+
+        /// Pair Again with a Mac on an older glance that turns this Mac's
+        /// requests down: no request went out; its request is answered as
+        /// soon as it comes in, because this Mac's user already chose to.
+        var awaitsRequest: Bool { role == .responder && peerCommitment == nil && session == nil }
     }
 
     /// - Parameters:
@@ -379,8 +404,10 @@ final class SyncCoordinator: ObservableObject {
             // and a pairing in progress has its own deadline.
             let silence = tickCount - record.lastHeardTick
             if record.secure == nil {
-                guard activePairing?.peer != id else { continue }
-                if silence < Self.unpairedTimeoutTicks {
+                // A pairing in progress has its own deadline, but still
+                // keeps the connection alive: the other Mac may hold this
+                // Mac's Pair Again request for minutes.
+                if activePairing?.peer == id || silence < Self.unpairedTimeoutTicks {
                     if tickCount - record.lastSentTick >= Self.unpairedKeepaliveTicks {
                         sendClear(.hello(makeHello(for: id)), to: id)
                     }
@@ -630,29 +657,47 @@ final class SyncCoordinator: ObservableObject {
     /// whose pairing needs attention (Pair Again). A Mac that isn't paired
     /// with this one prompts its user; once they accept, both Macs show a
     /// code to compare. A Mac that is paired with this one never prompts: its
-    /// user chooses Pair Again there, and if this Mac's request is already
-    /// waiting there, the codes appear. Choosing Pair Again here while that
-    /// Mac's request waits answers it the same way.
+    /// request waits there (`pairAgainWaitTicks`) until its user chooses Pair
+    /// Again too, and the codes appear. Choosing Pair Again here while that
+    /// Mac's request waits answers it the same way, so the two clicks meet
+    /// in either order. A Mac on an older glance that's paired with this one
+    /// turns requests down, so for that one this waits for its request.
     func pair(with id: DeviceID) {
-        guard let localID, canPair(with: id) else { return }
+        guard let localID, canPair(with: id), let record = records[id] else { return }
         // A session on this connection never proved the key (canPair rules
         // out an authenticated one). It gives way, so the pairing's own
         // deadline applies instead of the heartbeat timeout.
         records[id]?.secure = nil
-        if let held = records[id]?.heldPairingRequest {
+        if let held = record.heldPairingRequest {
             records[id]?.heldPairingRequest = nil
-            if tickCount < held.expiresAtTick {
+            if tickCount < held.expiresAtTick + Self.pairAgainGraceTicks {
                 respond(to: id, commitment: held.commitment, startedHere: true)
                 publishPeers()
                 return
             }
         }
+        // The other Mac says it holds a pairing with this one, so it won't
+        // prompt: its user has to choose Pair Again there.
+        let isPairAgain = record.remoteKeyID != nil
+        if olderGlanceHoldsPairing(record) {
+            activePairing = ActivePairing(peer: id, role: .responder, peerCommitment: nil, session: nil,
+                                          deadlineTick: tickCount + Self.pairAgainWaitTicks,
+                                          armedAtTick: tickCount + Self.pairingArmTicks, startedHere: true)
+            pairing = SyncPairingState(peer: id, peerName: displayName(id), role: .responder,
+                                       phase: .waitingForPeer, isPairAgain: true)
+            publishPeers()
+            return
+        }
+        // Either Mac holding a pairing means the other may hold the request.
+        let waitsForPairAgain = isPairAgain || paired[id] != nil
+        let wait = waitsForPairAgain ? Self.pairAgainWaitTicks + 2 * Self.pairAgainGraceTicks : Self.pairingTimeoutTicks
         let session = SyncPairingSession(role: .initiator, localID: localID, peerID: id)
         activePairing = ActivePairing(peer: id, role: .initiator, peerCommitment: nil, session: session,
-                                      deadlineTick: tickCount + Self.pairingTimeoutTicks,
-                                      armedAtTick: tickCount + Self.pairingArmTicks, startedHere: true)
+                                      deadlineTick: tickCount + wait,
+                                      armedAtTick: tickCount + Self.pairingArmTicks, startedHere: true,
+                                      waitsForPairAgain: waitsForPairAgain)
         pairing = SyncPairingState(peer: id, peerName: displayName(id), role: .initiator, phase: .waitingForPeer,
-                                   isPairAgain: records[id]?.remoteKeyID != nil)
+                                   isPairAgain: isPairAgain)
         sendClear(.pairing(.request(commitment: session.commitment)), to: id)
         publishPeers()
     }
@@ -744,7 +789,13 @@ final class SyncCoordinator: ObservableObject {
         }
         if case .cancel = step { records[id]?.heldPairingRequest = nil }
         // Anything else belongs to the pairing in progress with this Mac.
-        guard var active = activePairing, active.peer == id else { return }
+        guard var active = activePairing, active.peer == id else {
+            // An answer to a request this Mac no longer has (Pair Again
+            // there just as it ran out here): say so, so that Mac stops
+            // waiting.
+            if case .response = step { sendClear(.pairing(.cancel), to: id) }
+            return
+        }
 
         switch step {
         case .request:
@@ -757,6 +808,8 @@ final class SyncCoordinator: ObservableObject {
                 return failPairing(.verificationFailed, notifyPeer: true)
             }
             active.session = session
+            // Answered after a long wait: the codes get the usual time.
+            if active.waitsForPairAgain { active.deadlineTick = tickCount + Self.pairingTimeoutTicks }
             activePairing = active
             sendClear(.pairing(.reveal(publicKey: session.publicKey, nonce: session.nonce)), to: id)
             showCode(code)
@@ -795,6 +848,12 @@ final class SyncCoordinator: ObservableObject {
             sendClear(.pairing(.cancel), to: id)
             return
         }
+        if let active = activePairing, active.peer == id, active.awaitsRequest {
+            // Pair Again here is waiting for this request (the other Mac
+            // runs an older glance): answer it, as this Mac's user chose to.
+            respond(to: id, commitment: commitment, startedHere: true)
+            return
+        }
         if let active = activePairing, active.peer == id, active.role == .initiator,
            active.session?.hasSecret == false {
             // Both users chose to pair these two Macs at the same moment.
@@ -806,14 +865,15 @@ final class SyncCoordinator: ObservableObject {
         }
         // A Mac already paired with this one gets no prompt: anyone on the
         // network can claim its ID, so only this Mac's user can start a
-        // re-pair. The request waits for them to choose Pair Again for it.
+        // re-pair. The request waits for them to choose Pair Again for it,
+        // as long as the Mac that sent it waits for an answer.
         if paired[id] != nil {
             guard activePairing == nil else {
                 sendClear(.pairing(.cancel), to: id)
                 return
             }
             records[id]?.heldPairingRequest = HeldPairingRequest(commitment: commitment,
-                                                                 expiresAtTick: tickCount + Self.pairingTimeoutTicks)
+                                                                 expiresAtTick: tickCount + Self.pairAgainWaitTicks)
             return
         }
         // One at a time, and a quiet spell after this Mac turned one down,
@@ -858,7 +918,8 @@ final class SyncCoordinator: ObservableObject {
         rollBackKey(active)
         if notifyPeer { sendClear(.pairing(.cancel), to: active.peer) }
         let unanswered = pairing?.phase == .incomingRequest
-        if active.role == .responder && (unanswered || reason == .verificationFailed || reason == .timedOut) {
+        if active.role == .responder && !active.awaitsRequest
+            && (unanswered || reason == .verificationFailed || reason == .timedOut) {
             startPairingCooldown()
         }
         if unanswered {
@@ -958,6 +1019,15 @@ final class SyncCoordinator: ObservableObject {
         guard let remoteKeyID = record.remoteKeyID else { return .notPairedThere }
         guard remoteKeyID == SyncCrypto.keyID(for: key) else { return .keysDontMatch }
         return record.failedVerification ? .couldNotVerify : nil
+    }
+
+    /// Whether `record`'s Mac says it holds a pairing with this one but runs
+    /// a glance from before Pair Again, which turns down requests from Macs
+    /// it's paired with. From its cleartext hello, so it only changes the
+    /// Sync tab and whether Pair Again sends a request or waits for one.
+    private func olderGlanceHoldsPairing(_ record: PeerRecord) -> Bool {
+        record.isConnected && record.helloReceived && record.remoteKeyID != nil
+            && !record.capabilities.contains(Self.pairAgainCapability)
     }
 
     private func status(of record: PeerRecord?, isPaired: Bool) -> SyncPeer.Status {
@@ -1069,7 +1139,8 @@ final class SyncCoordinator: ObservableObject {
                 countdown: countdown,
                 isPaired: entry != nil,
                 pairedAt: entry?.pairedAt,
-                pairingProblem: record.flatMap(pairingProblem)
+                pairingProblem: record.flatMap(pairingProblem),
+                olderGlanceHoldsPairing: record.map(olderGlanceHoldsPairing) ?? false
             )
         }.sorted {
             let order = $0.name.localizedCaseInsensitiveCompare($1.name)

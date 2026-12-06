@@ -105,12 +105,13 @@ struct SyncPairingView: View {
         case .incomingRequest:
             return String(localized: "Only pair if you started this on \(name). Next, you'll compare a code on both Macs.", comment: "Pairing sheet message; argument is the other Mac's name")
         case .waitingForPeer:
+            if state.isPairAgain {
+                return String(localized: "Choose Pair Again on \(name) to continue.", comment: "Pairing sheet message while re-pairing with a Mac that still holds an old pairing (it gets no prompt); argument is its name")
+            }
             guard state.role == .initiator else {
                 return String(localized: "Waiting for \(name)…", comment: "Pairing sheet message; argument is the other Mac's name")
             }
-            return state.isPairAgain
-                ? String(localized: "Choose Pair Again on \(name) to continue.", comment: "Pairing sheet message while re-pairing with a Mac that still holds an old pairing (it gets no prompt); argument is its name")
-                : String(localized: "Choose Pair on \(name) to continue.", comment: "Pairing sheet message; argument is the other Mac's name")
+            return String(localized: "Choose Pair on \(name) to continue.", comment: "Pairing sheet message; argument is the other Mac's name")
         case .comparing:
             return String(localized: "Check that \(name) shows the same code. If it doesn't, cancel: something else may be on the network.", comment: "Security check while pairing: the user compares the 6-digit code shown here with the one on the other Mac (argument is its name). Keep the warning explicit.")
         case .waitingForPeerConfirmation:
