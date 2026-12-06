@@ -96,10 +96,17 @@ struct SyncTab: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(peer.name)
                 if peer.status == .needsPairing {
-                    Text("Needs attention. Choose Pair Again, then compare the codes on both Macs.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Group {
+                        if peer.olderGlanceHoldsPairing {
+                            Text("\(peer.name) has an older version of glance. Choose Pair Again here first, then on that Mac. Or update glance there.",
+                                 comment: "Paired Mac that needs pairing again but runs an older glance, which only joins in if Pair Again is chosen here first; argument is its name")
+                        } else {
+                            Text("Needs attention. Choose Pair Again, then compare the codes on both Macs.")
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
             Spacer()

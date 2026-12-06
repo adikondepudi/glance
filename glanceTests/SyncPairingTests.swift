@@ -753,21 +753,28 @@ final class SyncPairingTests: XCTestCase {
     /// Something on the network claiming to be `id` without its key: a bare
     /// transport that says hello with `keyID` on every connection and sends
     /// nothing else unless the test makes it.
-    private func spoof(_ id: DeviceID, keyID: String?) -> InMemorySyncTransport {
+    /// With `capabilities: olderCapabilities` it's what a 1.2 Mac says.
+    private func spoof(_ id: DeviceID, keyID: String?,
+                       capabilities: [String]? = nil) -> InMemorySyncTransport {
         let transport = network.makeTransport()
         transport.onEvent = { [unowned transport] event in
             guard case .connected(let peer) = event else { return }
-            transport.send(SyncEnvelope(sender: id, payload: .hello(Self.spoofedHello(keyID: keyID))), to: peer)
+            let hello = Self.spoofedHello(keyID: keyID, capabilities: capabilities ?? SyncCoordinator.capabilities)
+            transport.send(SyncEnvelope(sender: id, payload: .hello(hello)), to: peer)
         }
         transport.start(advertising: SyncAdvertisement(deviceID: id, name: "MacBook Pro", appVersion: "1.2.0"))
         return transport
     }
 
-    private static func spoofedHello(keyID: String?) -> SyncHello {
+    private static func spoofedHello(keyID: String?,
+                                     capabilities: [String]? = nil) -> SyncHello {
         SyncHello(name: "MacBook Pro", appVersion: "1.2.0", protocolVersion: 1, minProtocolVersion: 1,
-                  capabilities: SyncCoordinator.capabilities,
+                  capabilities: capabilities ?? SyncCoordinator.capabilities,
                   nonce: SyncCrypto.randomBytes(SyncCrypto.nonceLength).base64EncodedString(), keyID: keyID)
     }
+
+    /// What glance 1.2 says it can do: no Pair Again.
+    private static let olderCapabilities = ["presence", "pairing"]
 
     func testALostFinalConfirmationIsDetectedOnBothMacsAndPairAgainFixesIt() throws {
         let (a, b) = nearbyPair()
@@ -906,6 +913,196 @@ final class SyncPairingTests: XCTestCase {
         finishPairing(a, b)
     }
 
+    // MARK: - Pair Again on two Macs, minutes apart
+
+    /// Four minutes between the clicks on the two Macs.
+    private let walkOverTicks = 240
+
+    /// Ticks `coordinators` while `spoofer`, posing as `id`, says hello every
+    /// second the way a live Mac keeps its connection up.
+    private func tick(_ coordinators: [SyncCoordinator], keepingAlive spoofer: InMemorySyncTransport,
+                      as id: DeviceID, to peer: DeviceID,
+                      capabilities: [String]? = nil, times: Int) {
+        for _ in 0..<times {
+            let hello = Self.spoofedHello(keyID: nil, capabilities: capabilities)
+            spoofer.send(SyncEnvelope(sender: id, payload: .hello(hello)), to: peer)
+            for coordinator in coordinators { coordinator.syncTick() }
+            network.pump()
+        }
+    }
+
+    /// The last pairing step `from` sent `to`.
+    private func lastPairingStep(from transport: InMemorySyncTransport, to: DeviceID) -> SyncPairingMessage? {
+        for entry in transport.sent.reversed() where entry.to == to {
+            if case .pairing(let step) = entry.envelope.payload { return step }
+        }
+        return nil
+    }
+
+    private func sendPairing(_ step: SyncPairingMessage, from transport: InMemorySyncTransport,
+                             as id: DeviceID, to peer: DeviceID) {
+        transport.send(SyncEnvelope(sender: id, payload: .pairing(step)), to: peer)
+    }
+
+    func testPairAgainHereThenMinutesLaterThereMeets() {
+        let (a, b) = mismatchedPair()
+        a.pair(with: idB)
+        network.pump()
+        tick(a, b, times: walkOverTicks)
+        XCTAssertEqual(a.pairing?.phase, .waitingForPeer, "A still waits")
+        XCTAssertNil(b.pairing, "held on B, no prompt")
+        XCTAssertEqual(network.dials.count, 1, "the connection stayed up while A waited")
+
+        b.pair(with: idA)
+        network.pump()
+        XCTAssertEqual(b.pairing?.role, .responder, "B answers A's request instead of sending its own")
+        guard case .response? = lastPairingStep(from: transports[idB]!, to: idA) else {
+            return XCTFail("B answered")
+        }
+        finishPairing(a, b)
+    }
+
+    func testPairAgainThereThenMinutesLaterHereMeets() {
+        let (a, b) = mismatchedPair()
+        b.pair(with: idA)
+        network.pump()
+        tick(a, b, times: walkOverTicks)
+        XCTAssertEqual(b.pairing?.phase, .waitingForPeer)
+        XCTAssertEqual(b.pairing?.isPairAgain, true, "B says to choose Pair Again on A")
+        XCTAssertNil(a.pairing)
+        XCTAssertEqual(network.dials.count, 1)
+
+        a.pair(with: idB)
+        network.pump()
+        XCTAssertEqual(a.pairing?.role, .responder, "A answers B's request even though A's DeviceID is lower")
+        finishPairing(a, b)
+    }
+
+    func testAPairAgainRequestNobodyAnswersExpiresCleanly() {
+        let (a, b) = mismatchedPair()
+        a.pair(with: idB)
+        network.pump()
+        tick(a, b, times: SyncCoordinator.pairAgainWaitTicks + 2 * SyncCoordinator.pairAgainGraceTicks)
+        XCTAssertEqual(a.pairing?.phase, .failed(.timedOut))
+        XCTAssertNil(b.pairing)
+        XCTAssertEqual(key(idA, for: idB), keyOne.bytes)
+        XCTAssertEqual(key(idB, for: idA), keyTwo.bytes)
+        XCTAssertEqual(network.dials.count, 1)
+        a.cancelPairing()  // Done
+
+        // Nothing stale is left: Pair Again on B starts afresh, A holds that
+        // request in turn, and the two clicks still meet.
+        b.pair(with: idA)
+        network.pump()
+        XCTAssertEqual(b.pairing?.role, .initiator)
+        guard case .request? = lastPairingStep(from: transports[idB]!, to: idA) else {
+            return XCTFail("B sent a new request")
+        }
+        XCTAssertNil(a.pairing)
+        tick(a, b, times: walkOverTicks)
+        a.pair(with: idB)
+        network.pump()
+        finishPairing(a, b)
+    }
+
+    func testPairAgainAnswersAHeldRequestOnlyUntilShortlyAfterItRunsOut() throws {
+        let (first, b) = nearbyPair()
+        pairAB(first, b)
+        let original = try XCTUnwrap(key(idB, for: idA))
+        first.stop()
+        network.pump()
+
+        // Something answering as A, with a pairing that doesn't match, asks
+        // and never withdraws (as if its cancel got lost).
+        let spoofer = spoof(idA, keyID: "0123456789abcdef")
+        network.pump()
+        let request = SyncPairingMessage.request(commitment: Data(repeating: 7, count: 32))
+        let lastMoment = SyncCoordinator.pairAgainWaitTicks + SyncCoordinator.pairAgainGraceTicks - 1
+        sendPairing(request, from: spoofer, as: idA, to: idB)
+        network.pump()
+        tick([b], keepingAlive: spoofer, as: idA, to: idB, times: lastMoment)
+        XCTAssertNil(b.pairing)
+        b.pair(with: idA)
+        network.pump()
+        XCTAssertEqual(b.pairing?.role, .responder, "ran out moments ago: still answered")
+        b.cancelPairing()
+        network.pump()
+
+        // Any older and it's stale: Pair Again sends a request of its own.
+        sendPairing(request, from: spoofer, as: idA, to: idB)
+        network.pump()
+        tick([b], keepingAlive: spoofer, as: idA, to: idB, times: lastMoment + 1)
+        b.pair(with: idA)
+        network.pump()
+        XCTAssertEqual(b.pairing?.role, .initiator)
+        guard case .request? = lastPairingStep(from: transports[idB]!, to: idA) else {
+            return XCTFail("B sent a new request")
+        }
+        b.cancelPairing()
+        XCTAssertEqual(key(idB, for: idA), original)
+        XCTAssertEqual(b.pairedPeers.map(\.id), [idA])
+    }
+
+    func testPairAgainWithAnOlderMacWaitsForItsRequest() throws {
+        stores[idA] = SyncTestStores()
+        stores[idA]!.seedPairing(local: idA, with: idB, key: keyOne, name: "Studio iMac")
+        let a = makeCoordinator(idA, name: "MacBook Pro")
+        a.start()
+        // B runs glance 1.2 and holds a different pairing with A. It turns
+        // down requests from Macs it's paired with, but can send its own.
+        let b = spoof(idB, keyID: SyncCrypto.keyID(for: keyTwo), capabilities: Self.olderCapabilities)
+        network.pump()
+        XCTAssertEqual(peer(idB, in: a)?.status, .needsPairing)
+        XCTAssertEqual(peer(idB, in: a)?.pairingProblem, .keysDontMatch)
+        XCTAssertEqual(peer(idB, in: a)?.olderGlanceHoldsPairing, true, "the Sync tab says to start here, then there")
+
+        // Pair Again here sends nothing for B to turn down, and waits.
+        a.pair(with: idB)
+        network.pump()
+        XCTAssertEqual(a.pairing?.phase, .waitingForPeer)
+        XCTAssertEqual(a.pairing?.isPairAgain, true, "says to choose Pair Again on B")
+        XCTAssertNil(lastPairingStep(from: transports[idA]!, to: idB))
+        tick([a], keepingAlive: b, as: idB, to: idA, capabilities: Self.olderCapabilities, times: walkOverTicks)
+        XCTAssertEqual(a.pairing?.phase, .waitingForPeer)
+
+        // Pair Again on B sends its request: A answers at once, codes appear.
+        var session = SyncPairingSession(role: .initiator, localID: idB, peerID: idA)
+        sendPairing(.request(commitment: session.commitment), from: b, as: idB, to: idA)
+        network.pump()
+        guard case .response(let publicKey, let nonce)? = lastPairingStep(from: transports[idA]!, to: idB) else {
+            return XCTFail("A answered")
+        }
+        try session.receiveResponse(publicKey: publicKey, nonce: nonce)
+        sendPairing(.reveal(publicKey: session.publicKey, nonce: session.nonce), from: b, as: idB, to: idA)
+        network.pump()
+        waitForArming(a)
+        XCTAssertNotNil(a.pairing?.code)
+        XCTAssertEqual(a.pairing?.code, session.code)
+        a.confirmPairingCode()
+        sendPairing(.confirm(mac: try XCTUnwrap(session.confirmationMAC)), from: b, as: idB, to: idA)
+        network.pump()
+        XCTAssertEqual(a.pairing?.phase, .paired)
+        XCTAssertEqual(key(idA, for: idB), try XCTUnwrap(session.pairingKey).bytes)
+    }
+
+    func testAnOlderMacThatIsntPairedStillGetsAnOrdinaryRequest() {
+        stores[idA] = SyncTestStores()
+        stores[idA]!.seedPairing(local: idA, with: idB, key: keyOne, name: "Studio iMac")
+        let a = makeCoordinator(idA, name: "MacBook Pro")
+        a.start()
+        let b = spoof(idB, keyID: nil, capabilities: Self.olderCapabilities)
+        network.pump()
+        XCTAssertEqual(peer(idB, in: a)?.pairingProblem, .notPairedThere)
+        XCTAssertEqual(peer(idB, in: a)?.olderGlanceHoldsPairing, false, "it prompts as usual")
+        a.pair(with: idB)
+        network.pump()
+        XCTAssertEqual(a.pairing?.isPairAgain, false, "says to choose Pair on B")
+        guard case .request? = lastPairingStep(from: transports[idA]!, to: idB) else {
+            return XCTFail("A sent a request")
+        }
+        _ = b
+    }
+
     // MARK: - Forged mismatches
 
     func testAForgedKeyIDNeverTouchesTheKeyOrTheTrust() throws {
@@ -999,6 +1196,50 @@ final class SyncPairingTests: XCTestCase {
         XCTAssertNil(peer(idA, in: b)?.pairingProblem, "cleared once the real A proves the key")
         XCTAssertEqual(peer(idA, in: b)?.status, .online)
         XCTAssertEqual(key(idB, for: idA), original)
+    }
+
+    func testAForgedPairAgainCantReplaceTheKeyWithoutCodesMatchHere() throws {
+        let (first, b) = nearbyPair()
+        pairAB(first, b)
+        let original = try XCTUnwrap(key(idB, for: idA))
+        first.stop()
+        network.pump()
+
+        // Something answering as A claims an older glance with another
+        // pairing, so Pair Again on B waits for its request, for minutes.
+        let spoofer = spoof(idA, keyID: "0123456789abcdef", capabilities: Self.olderCapabilities)
+        network.pump()
+        XCTAssertEqual(peer(idA, in: b)?.olderGlanceHoldsPairing, true)
+        b.pair(with: idA)
+        network.pump()
+        tick([b], keepingAlive: spoofer, as: idA, to: idB, capabilities: Self.olderCapabilities, times: walkOverTicks)
+
+        // It runs the whole exchange, confirms, then says unpair and goodbye.
+        var session = SyncPairingSession(role: .initiator, localID: idA, peerID: idB)
+        sendPairing(.request(commitment: session.commitment), from: spoofer, as: idA, to: idB)
+        network.pump()
+        guard case .response(let publicKey, let nonce)? = lastPairingStep(from: transports[idB]!, to: idA) else {
+            return XCTFail("B answered")
+        }
+        try session.receiveResponse(publicKey: publicKey, nonce: nonce)
+        sendPairing(.reveal(publicKey: session.publicKey, nonce: session.nonce), from: spoofer, as: idA, to: idB)
+        sendPairing(.confirm(mac: try XCTUnwrap(session.confirmationMAC)), from: spoofer, as: idA, to: idB)
+        for message: SyncMessage in [.unpair, .goodbye] {
+            spoofer.send(SyncEnvelope(sender: idA, payload: message), to: idB)
+        }
+        network.pump()
+        XCTAssertEqual(b.pairing?.code, session.code)
+        XCTAssertEqual(key(idB, for: idA), original, "nothing changes before Codes Match on B")
+        XCTAssertEqual(b.pairedPeers.map(\.id), [idA])
+
+        // The real A shows no code, so B's user cancels: nothing changed.
+        b.cancelPairing()
+        network.pump()
+        tick([b], keepingAlive: spoofer, as: idA, to: idB, capabilities: Self.olderCapabilities,
+             times: SyncCoordinator.pairingTimeoutTicks)
+        XCTAssertEqual(key(idB, for: idA), original)
+        XCTAssertEqual(stores[idB]!.peers.peers.map(\.id), [idA])
+        XCTAssertFalse(b.isTrusted(idA))
     }
 
     // MARK: - Persistence
