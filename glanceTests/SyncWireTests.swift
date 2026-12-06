@@ -1,4 +1,5 @@
 import XCTest
+import Network
 @testable import glance
 
 /// Wire format, framing, dial rule, backoff and the shared link core. Pure
@@ -398,6 +399,22 @@ final class SyncWireTests: XCTestCase {
         core.peerAdvertised(ad(high), now: 0)
         XCTAssertNotNil(core.advertisedPeers[high], "a paired Mac makes room")
         XCTAssertEqual(core.advertisedPeers.count, SyncLinkCore.maxAdvertisedPeers)
+    }
+
+    func testOnlyLocalNetworkPeersAreAccepted() {
+        func v4(_ s: String) -> NWEndpoint { .hostPort(host: .ipv4(IPv4Address(s)!), port: 5000) }
+        func v6(_ s: String) -> NWEndpoint { .hostPort(host: .ipv6(IPv6Address(s)!), port: 5000) }
+        for local in [v4("10.1.2.3"), v4("172.16.0.1"), v4("172.31.255.254"), v4("192.168.1.20"),
+                      v4("169.254.7.7"), v6("fe80::1"), v6("febf::1"), v6("fd12:3456::1"), v6("fc00::1"),
+                      v6("::ffff:192.168.0.5")] {
+            XCTAssertTrue(BonjourSyncTransport.isLocalNetwork(local), "\(local)")
+        }
+        for remote in [v4("8.8.8.8"), v4("172.32.0.1"), v4("172.15.0.1"), v4("100.64.0.1"), v4("127.0.0.1"),
+                       v4("192.169.0.1"), v6("2001:db8::1"), v6("fec0::1"), v6("::1"), v6("::ffff:8.8.8.8"),
+                       .hostPort(host: .name("example.com", nil), port: 5000),
+                       .service(name: "x", type: "_glance-sync._tcp", domain: "local.", interface: nil)] {
+            XCTAssertFalse(BonjourSyncTransport.isLocalNetwork(remote), "\(remote)")
+        }
     }
 
     func testCoreRequiresHelloAsTheFirstInboundFrame() throws {
