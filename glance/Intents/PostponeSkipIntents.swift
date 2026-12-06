@@ -51,6 +51,13 @@ struct ResetTimerIntent: AppIntent {
     static var description = IntentDescription("Reset the work timer in Glance, restarting the countdown to the next break.")
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
+        // Mid-break, a reset would switch to working with the break timer
+        // still running behind it — the overlay lingers and the break later
+        // "completes" and resets the countdown again.
+        let state = await MainActor.run { BreakManager.shared.state }
+        if case .onBreak = state {
+            throw GlanceIntentError.notWorking
+        }
         await MainActor.run { BreakManager.shared.resetWorkTimer() }
         return .result(dialog: "Break timer has been reset.")
     }

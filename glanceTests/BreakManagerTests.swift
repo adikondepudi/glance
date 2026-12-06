@@ -449,6 +449,24 @@ final class BreakManagerTests: XCTestCase {
         XCTAssertEqual(ran.count, 2)
     }
 
+    func testResetTimerIntentDoesNotInterruptARunningBreak() async {
+        settings.shortBreakInterval = 10
+        settings.shortBreakDuration = 20
+        bm.resetForTesting()
+
+        bm.startBreakNow()
+        for _ in 0..<5 { bm.breakTick() }
+
+        do {
+            _ = try await ResetTimerIntent().perform()
+            XCTFail("the Reset Timer intent should refuse to run mid-break")
+        } catch {
+            XCTAssertEqual(error as? GlanceIntentError, .notWorking)
+        }
+        XCTAssertEqual(bm.state, .onBreak(isLong: false), "the running break must be left alone")
+        XCTAssertEqual(bm.secondsIntoBreak, 5)
+    }
+
     // MARK: - smart pause resume, floored at cooldown
 
     func testSmartPauseResumeKeepsRemainingTimeWhenAboveCooldown() {
