@@ -728,6 +728,16 @@ class BreakManager: ObservableObject {
         pauseResumeTimer = nil
         workTimer?.invalidate()
         breakTimer?.invalidate()
+        if isAwaitingBackToWork {
+            // The finished break was taken: leave what Back to work would — a
+            // fresh countdown, and long-break credit for the time lingered.
+            // Otherwise the zero left from when it came due resumes into a
+            // cooldown-length countdown.
+            creditLingeringOnFinishedBreak()
+            secondsUntilBreak = fullWorkIntervalSeconds
+            nextBreakDowngraded = false
+            countdownPostponedByUser = false
+        }
         if case .onBreak(let isLong) = state {
             abandonBreakForPause(isLong: isLong)
         }

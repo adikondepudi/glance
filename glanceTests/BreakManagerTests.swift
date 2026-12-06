@@ -1446,6 +1446,35 @@ final class BreakManagerTests: XCTestCase {
         bm.retryDeferredBreakForTesting()
         XCTAssertEqual(bm.state, .onBreak(isLong: false), "a break already brought forward isn't held for the event")
     }
+
+    /// A finished kept-up break was taken. Pausing on it (⌘⇧P, Pause for N)
+    /// must leave the same fresh countdown and lingering credit Back to work
+    /// would — not the zero left from when the break came due, which resumed
+    /// into a cooldown-length countdown.
+    func testPausingAFinishedKeptUpBreakResumesWithAFreshInterval() {
+        settings.keepBreakUntilEnded = true
+        settings.shortBreakInterval = 20 // 1200s
+        settings.shortBreakDuration = 20
+        settings.smartPauseCooldown = 120
+        settings.longBreakEnabled = true
+        settings.longBreakInterval = 3
+        settings.longBreakDuration = 300
+        bm.resetForTesting()
+
+        for _ in 0..<1200 { bm.tick() }
+        XCTAssertEqual(bm.state, .onBreak(isLong: false))
+        for _ in 0..<20 { bm.breakTick() }
+        XCTAssertTrue(bm.isAwaitingBackToWork)
+        XCTAssertEqual(bm.breaksSinceLongBreak, 1)
+        bm.backdateFinishedBreakForTesting(by: 600) // lingered 10 more minutes
+
+        let mark = statsMark
+        bm.pauseByUser()
+        bm.resumeByUser()
+        XCTAssertEqual(bm.secondsUntilBreak, 1200, "a completed break earns a fresh interval, not the cooldown")
+        XCTAssertEqual(bm.breaksSinceLongBreak, 0, "10 minutes away counts as the long break")
+        XCTAssertEqual(loggedEvents(since: mark, [.breakSkipped, .breakCompleted]), [], "already logged as completed; pausing adds nothing")
+    }
 }
 
 @MainActor
