@@ -150,6 +150,13 @@ struct BreaksTab: View {
                 Toggle("Don't show breaks while I'm typing, dragging, or dictating", isOn: $settings.delayWhileTyping)
                     .help("Waits up to a minute for typing, an in-progress drag, or active Dictation to finish before starting a break")
                 Toggle("Let me end break early when nearly done", isOn: $settings.allowEarlyEnd)
+                Toggle("Keep the break up until I end it", isOn: $settings.keepBreakUntilEnded)
+                    .help("When the countdown ends, the break screen stays up with a Back to work button")
+                if settings.keepBreakUntilEnded {
+                    Text("When the countdown ends, choose Back to work (or press Return) to start the next countdown. The break counts as taken once its countdown finishes.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 Toggle("Lock my Mac when a break starts", isOn: $settings.lockOnBreak)
 
                 if settings.lockOnBreak {

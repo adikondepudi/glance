@@ -61,11 +61,18 @@ struct BreakOverlayView: View {
                         .rotationEffect(.degrees(-90))
                         .animation(.linear(duration: 1), value: breakManager.breakProgress)
 
-                    // Time
-                    Text(breakManager.formattedBreakTimeRemaining)
-                        .font(.system(size: 52, weight: .ultraLight, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(.white)
+                    // Time, or a check once the countdown is done and the
+                    // break waits for "Back to work"
+                    if breakManager.isAwaitingBackToWork {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 44, weight: .ultraLight))
+                            .foregroundStyle(.white)
+                    } else {
+                        Text(breakManager.formattedBreakTimeRemaining)
+                            .font(.system(size: 52, weight: .ultraLight, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(.white)
+                    }
                 }
 
                 Spacer()
@@ -78,8 +85,17 @@ struct BreakOverlayView: View {
                         .padding(.bottom, 8)
                 }
 
-                // Snooze / Skip / End Early (#9, #17)
-                if breakManager.canSkip || breakManager.canEndEarly {
+                if breakManager.isAwaitingBackToWork {
+                    // Shown at every skip difficulty: hardcore only insists
+                    // on finishing the countdown.
+                    overlayButton("Back to work", prominent: true) {
+                        breakManager.backToWork()
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .transition(.opacity)
+                    .padding(.bottom, 60)
+                } else if breakManager.canSkip || breakManager.canEndEarly {
+                    // Snooze / Skip / End Early (#9, #17)
                     Group {
                         if breakManager.canEndEarly {
                             overlayButton("End Break") {
@@ -128,14 +144,14 @@ struct BreakOverlayView: View {
         }
     }
 
-    private func overlayButton(_ title: String, action: @escaping () -> Void) -> some View {
+    private func overlayButton(_ title: String, prominent: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(.white.opacity(0.6))
+                .foregroundStyle(.white.opacity(prominent ? 0.9 : 0.6))
                 .padding(.horizontal, 24)
                 .padding(.vertical, 10)
-                .background(.white.opacity(0.1))
+                .background(.white.opacity(prominent ? 0.2 : 0.1))
                 .clipShape(Capsule())
         }
         .buttonStyle(.plain)

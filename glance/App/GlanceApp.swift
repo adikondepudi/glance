@@ -324,6 +324,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(self, selector: #selector(handleDismissPopover), name: .dismissPopover, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleShowBreakOverlay(_:)), name: .showBreakOverlay, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleDismissBreakOverlay), name: .dismissBreakOverlay, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleBreakCountdownFinished), name: .breakCountdownFinished, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleShowBreakReminder), name: .showBreakReminder, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleDismissBreakReminder), name: .dismissBreakReminder, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleShowWindDown), name: .showWindDownOverlay, object: nil)
@@ -344,6 +345,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func handleDismissBreakOverlay() {
         DispatchQueue.main.async { [weak self] in
             self?.dismissBreakOverlay()
+        }
+    }
+
+    // The finished overlay waits for "Back to work" — make sure it has the
+    // keyboard so Return reaches it even if another app was activated mid-break.
+    @objc private func handleBreakCountdownFinished() {
+        DispatchQueue.main.async { [weak self] in
+            guard let window = self?.breakWindowControllers.first?.window else { return }
+            NSApp.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
         }
     }
 
