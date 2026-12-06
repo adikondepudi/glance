@@ -227,7 +227,7 @@ final class BonjourSyncTransport: SyncTransport, @unchecked Sendable {
     }
 
     private func accept(_ connection: NWConnection) {
-        guard Self.isLocalNetwork(connection.endpoint) else {
+        guard Self.isLocalNetwork(connection.endpoint, onLink: Self.localSubnets()) else {
             connection.cancel()
             return
         }
@@ -331,26 +331,84 @@ extension BonjourSyncTransport {
     }
 }
 
+/// A subnet this Mac is on: one interface's address and netmask, as bytes
+/// (4 for IPv4, 16 for IPv6).
+struct LocalSubnet: Equatable {
+    let address: [UInt8]
+    let mask: [UInt8]
+
+    /// Whether `bytes` is on this subnet. An empty mask matches nothing.
+    func contains(_ bytes: [UInt8]) -> Bool {
+        guard bytes.count == address.count, mask.count == address.count,
+              mask.contains(where: { $0 != 0 }) else { return false }
+        return zip(zip(bytes, address), mask).allSatisfy { pair, m in pair.0 & m == pair.1 & m }
+    }
+}
+
 extension BonjourSyncTransport {
     /// Whether an inbound connection comes from the local network: IPv4
     /// private (10/8, 172.16/12, 192.168/16) or link-local (169.254/16), IPv6
     /// link-local (fe80::/10) or unique local (fc00::/7), including IPv4
-    /// addresses mapped into IPv6. Anything else (a public address over a VPN
-    /// or global IPv6, loopback, a name) is refused.
-    static func isLocalNetwork(_ endpoint: NWEndpoint) -> Bool {
+    /// addresses mapped into IPv6, or any address on one of `onLink`, the
+    /// subnets this Mac's own interfaces are on. That last part matters on
+    /// home networks with public IPv6, where Macs reach each other over their
+    /// global addresses. Anything else (a public address from elsewhere,
+    /// loopback, a name) is refused.
+    static func isLocalNetwork(_ endpoint: NWEndpoint, onLink: [LocalSubnet] = []) -> Bool {
         guard case .hostPort(let host, _) = endpoint else { return false }
         switch host {
         case .ipv4(let address):
-            return isLocalIPv4(Array(address.rawValue))
+            let bytes = Array(address.rawValue)
+            return isLocalIPv4(bytes) || onLink.contains { $0.contains(bytes) }
         case .ipv6(let address):
             let bytes = Array(address.rawValue)
             guard bytes.count == 16 else { return false }
             if bytes[0..<10].allSatisfy({ $0 == 0 }) && bytes[10] == 0xFF && bytes[11] == 0xFF {
-                return isLocalIPv4(Array(bytes[12...]))
+                let v4 = Array(bytes[12...])
+                return isLocalIPv4(v4) || onLink.contains { $0.contains(v4) }
             }
-            return (bytes[0] == 0xFE && bytes[1] & 0xC0 == 0x80) || bytes[0] & 0xFE == 0xFC
+            if (bytes[0] == 0xFE && bytes[1] & 0xC0 == 0x80) || bytes[0] & 0xFE == 0xFC { return true }
+            return onLink.contains { $0.contains(bytes) }
         default:
             return false
+        }
+    }
+
+    /// Interface name prefixes that aren't the local network: VPN and other
+    /// tunnels, and peer-to-peer Wi-Fi.
+    static let nonLocalInterfacePrefixes = ["utun", "ipsec", "ppp", "gif", "stf", "awdl", "llw"]
+
+    /// The subnets of this Mac's interfaces that are up, other than loopback,
+    /// tunnels and peer-to-peer Wi-Fi.
+    static func localSubnets() -> [LocalSubnet] {
+        var head: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&head) == 0, let first = head else { return [] }
+        defer { freeifaddrs(head) }
+        var subnets: [LocalSubnet] = []
+        for ifa in sequence(first: first, next: { $0.pointee.ifa_next }) {
+            let flags = Int32(ifa.pointee.ifa_flags)
+            guard flags & IFF_UP != 0, flags & IFF_LOOPBACK == 0,
+                  let addr = ifa.pointee.ifa_addr, let mask = ifa.pointee.ifa_netmask else { continue }
+            let name = String(cString: ifa.pointee.ifa_name)
+            guard !nonLocalInterfacePrefixes.contains(where: { name.hasPrefix($0) }) else { continue }
+            let family = Int32(addr.pointee.sa_family)
+            guard family == AF_INET || family == AF_INET6 else { continue }
+            subnets.append(LocalSubnet(address: addressBytes(addr, family: family),
+                                       mask: addressBytes(mask, family: family)))
+        }
+        return subnets
+    }
+
+    /// The address bytes in a sockaddr of `family`. Netmask sockaddrs can be
+    /// shorter than a full struct; missing bytes count as zero.
+    private static func addressBytes(_ sa: UnsafeMutablePointer<sockaddr>, family: Int32) -> [UInt8] {
+        let (offset, count) = family == AF_INET
+            ? (MemoryLayout<sockaddr_in>.offset(of: \.sin_addr)!, 4)
+            : (MemoryLayout<sockaddr_in6>.offset(of: \.sin6_addr)!, 16)
+        let length = Int(sa.pointee.sa_len)
+        let raw = UnsafeRawPointer(sa)
+        return (0..<count).map { i in
+            offset + i < length ? raw.load(fromByteOffset: offset + i, as: UInt8.self) : 0
         }
     }
 

@@ -417,6 +417,46 @@ final class SyncWireTests: XCTestCase {
         }
     }
 
+    func testAddressesOnThisMacsSubnetsAreAccepted() {
+        func v4(_ s: String) -> NWEndpoint { .hostPort(host: .ipv4(IPv4Address(s)!), port: 5000) }
+        func v6(_ s: String) -> NWEndpoint { .hostPort(host: .ipv6(IPv6Address(s)!), port: 5000) }
+        func bytes6(_ s: String) -> [UInt8] { Array(IPv6Address(s)!.rawValue) }
+        // A home network with public IPv6 (/64) and a public IPv4 LAN (/24).
+        let subnets = [
+            LocalSubnet(address: bytes6("2600:1700:e60:33b0:c5d:573f:9629:530b"),
+                        mask: bytes6("ffff:ffff:ffff:ffff::")),
+            LocalSubnet(address: [203, 0, 113, 7], mask: [255, 255, 255, 0]),
+        ]
+        for local in [v6("2600:1700:e60:33b0:1a:f4b4:7e82:24ee"), v6("2600:1700:e60:33b0::49"),
+                      v4("203.0.113.200"), v6("::ffff:203.0.113.9"), v4("192.168.1.66"), v6("fe80::1")] {
+            XCTAssertTrue(BonjourSyncTransport.isLocalNetwork(local, onLink: subnets), "\(local)")
+        }
+        for remote in [v6("2600:1700:e60:33b1::1"), v6("2001:db8::1"), v4("203.0.114.1"), v4("8.8.8.8"),
+                       v6("::1"), v4("127.0.0.1")] {
+            XCTAssertFalse(BonjourSyncTransport.isLocalNetwork(remote, onLink: subnets), "\(remote)")
+        }
+        // Without this Mac's subnets, public IPv6 stays refused.
+        XCTAssertFalse(BonjourSyncTransport.isLocalNetwork(v6("2600:1700:e60:33b0::49")))
+    }
+
+    func testLocalSubnetMatching() {
+        let lan = LocalSubnet(address: [192, 168, 1, 67], mask: [255, 255, 255, 0])
+        XCTAssertTrue(lan.contains([192, 168, 1, 66]))
+        XCTAssertFalse(lan.contains([192, 168, 2, 66]))
+        XCTAssertFalse(lan.contains(Array(repeating: 0, count: 16)), "IPv4 subnet, IPv6 address")
+        let empty = LocalSubnet(address: [192, 168, 1, 67], mask: [0, 0, 0, 0])
+        XCTAssertFalse(empty.contains([8, 8, 8, 8]), "an empty mask matches nothing")
+    }
+
+    func testThisMacsSubnetsSkipLoopbackAndTunnels() {
+        for subnet in BonjourSyncTransport.localSubnets() {
+            XCTAssertTrue(subnet.address.count == 4 || subnet.address.count == 16)
+            XCTAssertEqual(subnet.mask.count, subnet.address.count)
+            XCTAssertFalse(subnet.contains([127, 0, 0, 1]), "loopback")
+            XCTAssertFalse(subnet.contains(Array(IPv6Address("::1")!.rawValue)), "loopback")
+        }
+    }
+
     func testCoreRequiresHelloAsTheFirstInboundFrame() throws {
         let (core, events) = makeCore(high)
         let channel = FakeChannel()
