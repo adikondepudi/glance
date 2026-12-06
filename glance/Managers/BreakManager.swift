@@ -530,7 +530,10 @@ class BreakManager: ObservableObject {
             backToWork()
             return
         }
-        if settings.skipDifficulty == .hardcore { return }
+        // Every skip path honors the difficulty, not just the overlay's button:
+        // Double-Escape calls this directly, and Balanced holds skips for a
+        // break's first 3 seconds.
+        guard canSkip else { return }
         breaksSkippedCount += 1
         stats.recordBreakSkipped()
         endBreak(isLong: isLong, wasSkipped: true)

@@ -1108,4 +1108,33 @@ final class BreakManagerTests: XCTestCase {
         XCTAssertEqual(wellness.timeRemainingForTesting(.posture), 24 * 60)
         XCTAssertEqual(wellness.timeRemainingForTesting(customReminder: water.id), 4 * 60)
     }
+
+    // MARK: - Audit round 2
+
+    /// Breaks logged in today's stats since `mark`, limited to the given types
+    /// (StatsManager's real screen-time timer may append unrelated events).
+    private func loggedEvents(since mark: Int, _ types: Set<StatsEventType>) -> [StatsEventType] {
+        StatsManager.shared.todayStats.events.suffix(from: mark).map(\.type).filter(types.contains)
+    }
+
+    private var statsMark: Int { StatsManager.shared.todayStats.events.count }
+
+    /// Double-Escape calls skipCurrentBreak() directly. Balanced hides the
+    /// Skip button for a break's first 3 seconds, and every skip path must
+    /// respect that, not just the button.
+    func testBalancedSkipWaitsThreeSecondsOnEveryPath() {
+        settings.shortBreakDuration = 20
+        settings.skipDifficultyRaw = SkipDifficulty.balanced.rawValue
+        bm.resetForTesting()
+
+        bm.startBreak(isLong: false)
+        bm.skipCurrentBreak()
+        XCTAssertEqual(bm.state, .onBreak(isLong: false), "Balanced can't skip in a break's first 3 seconds")
+        XCTAssertEqual(bm.breaksSkippedCount, 0)
+
+        for _ in 0..<3 { bm.breakTick() }
+        bm.skipCurrentBreak()
+        XCTAssertEqual(bm.state, .working)
+        XCTAssertEqual(bm.breaksSkippedCount, 1)
+    }
 }
