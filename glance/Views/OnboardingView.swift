@@ -2,6 +2,7 @@ import SwiftUI
 
 struct OnboardingView: View {
     @EnvironmentObject var settings: AppSettings
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var currentStep = 0
     var onComplete: () -> Void
 
@@ -23,7 +24,7 @@ struct OnboardingView: View {
             HStack {
                 if currentStep > 0 {
                     Button("Back") {
-                        withAnimation { currentStep -= 1 }
+                        withAnimation(stepAnimation) { currentStep -= 1 }
                     }
                     .buttonStyle(.bordered)
                 }
@@ -38,12 +39,14 @@ struct OnboardingView: View {
                             .frame(width: 7, height: 7)
                     }
                 }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Step \(currentStep + 1) of 4")
 
                 Spacer()
 
                 if currentStep < 3 {
                     Button("Next") {
-                        withAnimation { currentStep += 1 }
+                        withAnimation(stepAnimation) { currentStep += 1 }
                     }
                     .buttonStyle(.borderedProminent)
                 } else {
@@ -57,6 +60,12 @@ struct OnboardingView: View {
             .padding()
         }
         .frame(width: 480, height: 380)
+    }
+
+    /// Steps crossfade; under Reduce Motion they switch without animating,
+    /// so the navigation row doesn't slide as Back appears.
+    private var stepAnimation: Animation? {
+        reduceMotion ? nil : .default
     }
 
     // MARK: - Steps

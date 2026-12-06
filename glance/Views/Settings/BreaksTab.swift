@@ -115,6 +115,7 @@ struct BreaksTab: View {
                                     .foregroundStyle(.red)
                             }
                             .buttonStyle(.borderless)
+                            .accessibilityLabel("Remove prompt: \(message)")
                         }
                     }
 
@@ -182,7 +183,7 @@ struct BreaksTab: View {
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Toggle("", isOn: Binding(
+                        Toggle("Enable \(sb.name.isEmpty ? "Untitled" : sb.name)", isOn: Binding(
                             get: { sb.enabled },
                             set: { newValue in
                                 var breaks = settings.scheduledBreaks
@@ -200,6 +201,7 @@ struct BreaksTab: View {
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("Delete \(sb.name.isEmpty ? "Untitled" : sb.name)")
                     }
                 }
 
@@ -272,6 +274,7 @@ struct BreaksTab: View {
                                 .foregroundStyle(.red)
                         }
                         .buttonStyle(.borderless)
+                        .accessibilityLabel("Remove message: \(message)")
                     }
                 }
 

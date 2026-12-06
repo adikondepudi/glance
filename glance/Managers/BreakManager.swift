@@ -382,6 +382,7 @@ class BreakManager: ObservableObject {
     /// is the whole point of the setting. Nothing ticks while it waits, so
     /// nothing can be counted twice.
     private func breakCountdownDidFinish(isLong: Bool) {
+        defer { NotificationCenter.default.post(name: .breakCountdownFinished, object: nil) }
         guard settings.keepBreakUntilEnded else {
             endBreak(isLong: isLong)
             return
@@ -390,7 +391,6 @@ class BreakManager: ObservableObject {
         recordBreakCompletion(isLong: isLong, wasSkipped: false)
         breakCountdownFinishedAt = Date()
         isAwaitingBackToWork = true
-        NotificationCenter.default.post(name: .breakCountdownFinished, object: nil)
     }
 
     /// "Back to work" on a finished break: ends it and starts the work
@@ -1208,7 +1208,9 @@ extension Notification.Name {
     static let dismissBreakReminder = Notification.Name("dismissBreakReminder")
     static let showBreakOverlay = Notification.Name("showBreakOverlay")
     static let dismissBreakOverlay = Notification.Name("dismissBreakOverlay")
-    /// The break's countdown ran out and the overlay stays up for "Back to work".
+    /// The break's countdown ran out — the break either ended or, with "Keep
+    /// the break up until I end it", waits for "Back to work"
+    /// (`BreakManager.isAwaitingBackToWork`).
     static let breakCountdownFinished = Notification.Name("breakCountdownFinished")
     static let showPostureReminder = Notification.Name("showPostureReminder")
     static let showBlinkReminder = Notification.Name("showBlinkReminder")

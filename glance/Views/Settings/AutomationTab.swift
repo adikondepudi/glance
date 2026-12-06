@@ -26,7 +26,7 @@ struct AutomationTab: View {
 
                 ForEach(settings.automations) { action in
                     HStack {
-                        Toggle("", isOn: Binding(
+                        Toggle("Enable \(action.name.isEmpty ? "Untitled" : action.name)", isOn: Binding(
                             get: { action.enabled },
                             set: { newValue in
                                 var automations = settings.automations
@@ -61,6 +61,7 @@ struct AutomationTab: View {
                             Image(systemName: "pencil")
                         }
                         .buttonStyle(.borderless)
+                        .accessibilityLabel("Edit \(action.name.isEmpty ? "Untitled" : action.name)")
 
                         Button(role: .destructive) {
                             settings.automations.removeAll { $0.id == action.id }
@@ -69,6 +70,7 @@ struct AutomationTab: View {
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.borderless)
+                        .accessibilityLabel("Delete \(action.name.isEmpty ? "Untitled" : action.name)")
                     }
                 }
 

@@ -44,6 +44,7 @@ struct SmartPauseTab: View {
                             Image(nsImage: icon)
                                 .resizable()
                                 .frame(width: 20, height: 20)
+                                .accessibilityHidden(true)
                         }
 
                         Text(app.name)
@@ -65,6 +66,7 @@ struct SmartPauseTab: View {
                             }
                         }
                         .frame(width: 180)
+                        .accessibilityLabel("Mode for \(app.name)")
 
                         Button(role: .destructive) {
                             settings.deepFocusApps.removeAll { $0.id == app.id }
@@ -73,6 +75,7 @@ struct SmartPauseTab: View {
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("Remove \(app.name)")
                     }
                 }
 
@@ -84,7 +87,7 @@ struct SmartPauseTab: View {
             Section("Cooldown") {
                 HStack {
                     Text("Delay after activity ends")
-                    Picker("", selection: $settings.smartPauseCooldown) {
+                    Picker("Delay after activity ends", selection: $settings.smartPauseCooldown) {
                         Text("No delay").tag(0)
                         Text("30 seconds").tag(30)
                         Text("1 minute").tag(60)

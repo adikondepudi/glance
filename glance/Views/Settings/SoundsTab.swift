@@ -16,9 +16,11 @@ struct SoundsTab: View {
                 HStack {
                     Text("Volume")
                     Slider(value: $settings.soundVolume, in: 0...1)
+                        .accessibilityLabel("Volume")
                     Image(systemName: volumeIcon)
                         .foregroundStyle(.secondary)
                         .frame(width: 20)
+                        .accessibilityHidden(true)
                 }
 
                 Button("Preview") {
