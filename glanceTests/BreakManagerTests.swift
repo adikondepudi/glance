@@ -1403,6 +1403,113 @@ final class BreakManagerTests: XCTestCase {
         bm.pauseByUser()
         XCTAssertEqual(loggedEvents(since: mark, breakTypes), [.breakStarted, .breakCompleted])
     }
+
+    // MARK: - Cross-feature review
+
+    /// With the default 5-minute lead, a 5-minute break brought forward fills
+    /// the gap before the event exactly. The real 1s timer fires a fraction
+    /// of a second after the planned start; re-planning at that moment found
+    /// the break no longer fit and held it until after the event instead.
+    func testBreakBroughtForwardStartsWhenTheTickLandsMidSecond() {
+        settings.shortBreakInterval = 20 // due at 20:00
+        settings.shortBreakDuration = 300 // fills the 18:00-23:00 gap exactly
+        bm.resetForTesting()
+        useCalendar([calendarEvent(23, 60)])
+        calendarClock.addTimeInterval(0.4) // ticks land at x.4 seconds
+
+        simulate(1079)
+        XCTAssertEqual(bm.state, .working)
+        XCTAssertEqual(bm.secondsUntilBreak, 1, "brought forward to 18:00")
+        simulate(1)
+        XCTAssertEqual(bm.state, .onBreak(isLong: false), "the break brought forward starts at 18:00.4, not held for the event")
+
+        simulate(300)
+        XCTAssertEqual(bm.state, .smartPaused(reason: "Calendar Event"), "over by the event, which then holds the next one")
+    }
+
+    /// The same early start with "Delay while typing": the retries re-plan a
+    /// few seconds after the planned start and must still start the break.
+    func testBreakBroughtForwardStillStartsAfterATypingDelay() {
+        settings.shortBreakInterval = 20
+        settings.shortBreakDuration = 300
+        settings.delayWhileTyping = true
+        bm.resetForTesting()
+        useCalendar([calendarEvent(23, 60)])
+        IdleDetector.idleTimeOverrideForTesting = 0.5 // typing
+
+        simulate(1080) // due at 18:00 after being brought forward
+        XCTAssertEqual(bm.state, .working, "deferred while typing")
+        XCTAssertEqual(bm.secondsUntilBreak, 0)
+        IdleDetector.idleTimeOverrideForTesting = 10 // stopped typing
+        calendarClock.addTimeInterval(3)
+        CalendarManager.shared.nowOverrideForTesting = calendarClock
+        bm.retryDeferredBreakForTesting()
+        XCTAssertEqual(bm.state, .onBreak(isLong: false), "a break already brought forward isn't held for the event")
+    }
+
+    /// A finished kept-up break was taken. Pausing on it (⌘⇧P, Pause for N)
+    /// must leave the same fresh countdown and lingering credit Back to work
+    /// would — not the zero left from when the break came due, which resumed
+    /// into a cooldown-length countdown.
+    func testPausingAFinishedKeptUpBreakResumesWithAFreshInterval() {
+        settings.keepBreakUntilEnded = true
+        settings.shortBreakInterval = 20 // 1200s
+        settings.shortBreakDuration = 20
+        settings.smartPauseCooldown = 120
+        settings.longBreakEnabled = true
+        settings.longBreakInterval = 3
+        settings.longBreakDuration = 300
+        bm.resetForTesting()
+
+        for _ in 0..<1200 { bm.tick() }
+        XCTAssertEqual(bm.state, .onBreak(isLong: false))
+        for _ in 0..<20 { bm.breakTick() }
+        XCTAssertTrue(bm.isAwaitingBackToWork)
+        XCTAssertEqual(bm.breaksSinceLongBreak, 1)
+        bm.backdateFinishedBreakForTesting(by: 600) // lingered 10 more minutes
+
+        let mark = statsMark
+        bm.pauseByUser()
+        bm.resumeByUser()
+        XCTAssertEqual(bm.secondsUntilBreak, 1200, "a completed break earns a fresh interval, not the cooldown")
+        XCTAssertEqual(bm.breaksSinceLongBreak, 0, "10 minutes away counts as the long break")
+        XCTAssertEqual(loggedEvents(since: mark, [.breakSkipped, .breakCompleted]), [], "already logged as completed; pausing adds nothing")
+    }
+
+    /// The countdown reaching 0 on the tick a scheduled break starts must not
+    /// start a second break on top of it (calendar off), or smart-pause the
+    /// scheduled break for an event in progress (calendar on).
+    func testScheduledBreakOnTheSameTickAsTheCountdownStartsOnce() {
+        settings.shortBreakDuration = 20
+        bm.resetForTesting()
+
+        // Scheduled for this minute and the next, in case the clock rolls over.
+        func scheduleNow() {
+            let now = Date()
+            settings.scheduledBreaks = [now, now.addingTimeInterval(60)].map { date in
+                let c = Calendar.current.dateComponents([.hour, .minute], from: date)
+                return ScheduledBreak(name: "Stretch", hour: c.hour!, minute: c.minute!,
+                                      durationSeconds: 45, activeDays: Set(1...7))
+            }
+        }
+
+        bm.postponeBreak(seconds: 1)
+        scheduleNow()
+        let mark = statsMark
+        bm.tick()
+        XCTAssertEqual(bm.state, .onBreak(isLong: false))
+        XCTAssertEqual(bm.currentBreakDuration, 45, "the scheduled break is the one running")
+        XCTAssertEqual(loggedEvents(since: mark, [.breakStarted]).count, 1, "exactly one break starts")
+
+        settings.scheduledBreaks = []
+        bm.resetForTesting()
+        useCalendar([calendarEvent(-10, 30)], leadMinutes: 0) // in progress
+        bm.postponeBreak(seconds: 1)
+        scheduleNow()
+        bm.tick()
+        XCTAssertEqual(bm.state, .onBreak(isLong: false), "the scheduled break isn't smart-paused out from under itself")
+        XCTAssertEqual(bm.currentBreakDuration, 45)
+    }
 }
 
 @MainActor

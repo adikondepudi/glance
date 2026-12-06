@@ -109,6 +109,9 @@ class BreakManager: ObservableObject {
     /// The cooldown after a pause also applies to bringing a break forward
     /// for an upcoming event.
     private var calendarEarliestEarlyStart: Date?
+    /// When the current countdown was brought forward to, so its break fits
+    /// before an event. Cleared whenever the countdown is replaced.
+    private var calendarEarlyStart: Date?
     /// The user postponed the current countdown, so it's never brought
     /// forward for an event — only held until after it.
     private var countdownPostponedByUser = false
@@ -218,6 +221,7 @@ class BreakManager: ObservableObject {
         nextBreakDowngraded = false
         countdownPostponedByUser = false
         calendarHoldUntil = nil
+        calendarEarlyStart = nil
 
         sessionStartDate = Date()
         state = .working
@@ -250,8 +254,8 @@ class BreakManager: ObservableObject {
         totalScreenTime += 1
         secondsSinceLastBreak += 1
 
-        // Check scheduled breaks
-        checkScheduledBreaks()
+        // A scheduled break starting this tick replaces the countdown's own.
+        if checkScheduledBreaks() { return }
 
         // Pre-break reminder — fire once we're within the lead time (not just on an
         // exact tick match, which can be skipped by a postpone landing below it),
@@ -319,6 +323,8 @@ class BreakManager: ObservableObject {
     // MARK: - Break Sequence
 
     private func startBreakSequence(isRetry: Bool = false) {
+        // Never start (or smart-pause) a break on top of one already running.
+        if case .onBreak = state { return }
         // A pending retry is only valid while we're still in the limbo it created:
         // if the user paused, went idle, or a fresh work timer is running, abandon it.
         if isRetry {
@@ -430,7 +436,8 @@ class BreakManager: ObservableObject {
     }
 
     private func breakTimerTick(isLong: Bool) {
-        guard !isAwaitingBackToWork else { return }
+        // A break timer outliving its break must not end whatever came next.
+        guard case .onBreak = state, !isAwaitingBackToWork else { return }
         secondsIntoBreak += 1
 
         if secondsIntoBreak >= currentBreakDuration {
@@ -634,6 +641,7 @@ class BreakManager: ObservableObject {
         postponeCountToday += 1
         stats.recordBreakPostponed()
         countdownPostponedByUser = true
+        calendarEarlyStart = nil
         secondsUntilBreak = seconds
         rearmReminderIfBeyondLeadTime(for: seconds)
         state = .working
@@ -723,6 +731,16 @@ class BreakManager: ObservableObject {
         pauseResumeTimer = nil
         workTimer?.invalidate()
         breakTimer?.invalidate()
+        if isAwaitingBackToWork {
+            // The finished break was taken: leave what Back to work would — a
+            // fresh countdown, and long-break credit for the time lingered.
+            // Otherwise the zero left from when it came due resumes into a
+            // cooldown-length countdown.
+            creditLingeringOnFinishedBreak()
+            secondsUntilBreak = fullWorkIntervalSeconds
+            nextBreakDowngraded = false
+            countdownPostponedByUser = false
+        }
         if case .onBreak(let isLong) = state {
             abandonBreakForPause(isLong: isLong)
         }
@@ -785,6 +803,7 @@ class BreakManager: ObservableObject {
         pauseResumeTimer?.invalidate()
         pauseResumeTimer = nil
         secondsUntilBreak = countdownAfterPause()
+        calendarEarlyStart = nil
         calendarEarliestEarlyStart = calendar.now().addingTimeInterval(TimeInterval(settings.smartPauseCooldown))
         rearmReminderIfBeyondLeadTime(for: secondsUntilBreak)
         state = .working
@@ -870,6 +889,7 @@ class BreakManager: ObservableObject {
         guard isSmartPaused else { return }
         wasSmartPaused = false
         secondsUntilBreak = countdownAfterPause()
+        calendarEarlyStart = nil
         calendarEarliestEarlyStart = calendar.now().addingTimeInterval(TimeInterval(settings.smartPauseCooldown))
         rearmReminderIfBeyondLeadTime(for: secondsUntilBreak)
         state = .working
@@ -891,6 +911,7 @@ class BreakManager: ObservableObject {
     private func calendarPauseReason() -> String? {
         guard settings.calendarPauseEnabled else {
             calendarHoldUntil = nil
+            calendarEarlyStart = nil
             return nil
         }
 
@@ -911,6 +932,15 @@ class BreakManager: ObservableObject {
             calendarHoldUntil = nil
         }
 
+        // A break already brought forward to fit before an event starts once
+        // its countdown runs out, even though that's a fraction of a second
+        // (or a typing delay) after the planned start, when re-planning would
+        // find it no longer fits and hold it until after the event. Only the
+        // event having started (above) still holds it.
+        if calendarEarlyStart != nil && secondsUntilBreak <= 0 {
+            return nil
+        }
+
         switch decision {
         case .proceed, .inEvent:
             return nil
@@ -921,6 +951,7 @@ class BreakManager: ObservableObject {
             if state == .working || state == .reminding {
                 let seconds = max(0, Int(start.timeIntervalSince(now).rounded(.up)))
                 secondsUntilBreak = min(secondsUntilBreak, seconds)
+                calendarEarlyStart = start
             }
             return nil
         }
@@ -1030,17 +1061,19 @@ class BreakManager: ObservableObject {
 
     // MARK: - Scheduled Breaks
 
-    private func checkScheduledBreaks() {
+    /// Starts a scheduled break due this minute. Returns whether one started.
+    @discardableResult
+    private func checkScheduledBreaks() -> Bool {
         let scheduled = settings.scheduledBreaks.filter { $0.enabled }
-        guard !scheduled.isEmpty else { return }
+        guard !scheduled.isEmpty else { return false }
 
         let now = Calendar.current.dateComponents([.weekday, .hour, .minute], from: Date())
-        guard let weekday = now.weekday, let hour = now.hour, let minute = now.minute else { return }
+        guard let weekday = now.weekday, let hour = now.hour, let minute = now.minute else { return false }
 
         let currentMinute = hour * 60 + minute
 
         // Only check once per minute
-        guard currentMinute != lastScheduledBreakCheckMinute else { return }
+        guard currentMinute != lastScheduledBreakCheckMinute else { return false }
         lastScheduledBreakCheckMinute = currentMinute
 
         // Reset triggered set at midnight
@@ -1064,8 +1097,9 @@ class BreakManager: ObservableObject {
             let isLong = sb.durationSeconds >= 120
             currentMessage = sb.name.isEmpty ? randomMessage(isLong: isLong) : sb.name
             startBreak(isLong: isLong, durationOverride: sb.durationSeconds)
-            return
+            return true
         }
+        return false
     }
 
     // MARK: - Pomodoro
@@ -1470,6 +1504,11 @@ class BreakManager: ObservableObject {
     func breakTick() {
         guard case .onBreak(let isLong) = state else { return }
         breakTimerTick(isLong: isLong)
+    }
+
+    /// Runs the retry a "Delay while typing" deferral schedules 3s later.
+    func retryDeferredBreakForTesting() {
+        startBreakSequence(isRetry: true)
     }
 
     /// The pending pre-break reminder auto-dismiss (created but never
