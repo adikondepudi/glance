@@ -453,6 +453,43 @@ final class SyncPairingTests: XCTestCase {
         XCTAssertEqual(removed, [id])
     }
 
+    // MARK: - Spoofing a paired Mac
+
+    func testASecondConnectionClaimingATrustedMacDoesntDisplaceIt() {
+        let (a, b) = nearbyPair()
+        pairAB(a, b)
+        let sentBefore = transports[idB]!.sent.count
+        // A second channel arrives at B claiming to be A (lower ID, so the
+        // plain duplicate rule would have let it win).
+        transports[idA]!.forceDial(idB)
+        network.pump()
+        tick(a, b, times: 2)
+
+        XCTAssertTrue(a.isTrusted(idB))
+        XCTAssertTrue(b.isTrusted(idA))
+        XCTAssertEqual(transports[idA]!.core.openChannelCount, 1)
+        XCTAssertEqual(transports[idB]!.core.openChannelCount, 1)
+        XCTAssertFalse(transports[idB]!.sent[sentBefore...].contains { $0.envelope.payload.type == "hello" },
+                       "no new handshake: the authenticated channel stayed up")
+        XCTAssertEqual(network.dials.count, 2, "only the forced dial")
+    }
+
+    func testCleartextGoodbyeFromAPairedIDIsIgnored() {
+        // Paired on both sides, but with different keys: connected, not
+        // authenticated, so cleartext still flows.
+        stores[idA] = SyncTestStores()
+        stores[idA]!.seedPairing(local: idA, with: idB, key: SymmetricKey(data: Data(repeating: 1, count: 32)))
+        stores[idB] = SyncTestStores()
+        stores[idB]!.seedPairing(local: idB, with: idA, key: SymmetricKey(data: Data(repeating: 2, count: 32)))
+        let (a, _) = nearbyPair()
+        XCTAssertEqual(peer(idB, in: a)?.status, .needsPairing)
+
+        transports[idB]!.send(SyncEnvelope(sender: idB, payload: .goodbye), to: idA)
+        network.pump()
+        XCTAssertEqual(peer(idB, in: a)?.status, .needsPairing, "still connected and listed")
+        XCTAssertTrue(a.canPair(with: idB))
+    }
+
     // MARK: - After pairing
 
     func testPairingSurvivesCoordinatorRecreation() {

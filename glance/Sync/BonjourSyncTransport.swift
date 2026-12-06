@@ -72,6 +72,10 @@ final class BonjourSyncTransport: SyncTransport, @unchecked Sendable {
         queue.async { self.core.disconnect(peer, now: Self.now) }
     }
 
+    func markAuthenticated(_ peer: DeviceID) {
+        queue.async { self.core.markAuthenticated(peer) }
+    }
+
     // MARK: Lifecycle (queue)
 
     private static var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
@@ -169,14 +173,13 @@ final class BonjourSyncTransport: SyncTransport, @unchecked Sendable {
 
     private func handleBrowseResults(_ results: Set<NWBrowser.Result>) {
         guard let localID = core.localID else { return }
-        var seen: [DeviceID: (SyncAdvertisement, NWEndpoint)] = [:]
-        for result in results {
-            guard case .bonjour(let txt) = result.metadata,
-                  let advertisement = SyncAdvertisement(txtFields: txt.dictionary),
-                  advertisement.deviceID != localID,
-                  seen[advertisement.deviceID] == nil else { continue }
-            seen[advertisement.deviceID] = (advertisement, result.endpoint)
+        let candidates = results.compactMap { result -> SyncBrowseCandidate<NWEndpoint>? in
+            guard case .bonjour(let txt) = result.metadata else { return nil }
+            var instanceName: String?
+            if case .service(let name, _, _, _) = result.endpoint { instanceName = name }
+            return SyncBrowseCandidate(instanceName: instanceName, txt: txt.dictionary, endpoint: result.endpoint)
         }
+        let seen = Self.select(candidates, localID: localID, current: endpoints)
 
         for peer in endpoints.keys where seen[peer] == nil {
             endpoints[peer] = nil
@@ -281,5 +284,36 @@ private final class ConnectionChannel: SyncChannel {
 
     func close() {
         connection.cancel()
+    }
+}
+
+/// One Bonjour browse result, reduced to what discovery needs.
+struct SyncBrowseCandidate<Endpoint: Equatable> {
+    var instanceName: String?
+    var txt: [String: String]
+    var endpoint: Endpoint
+}
+
+extension BonjourSyncTransport {
+    /// One advertisement and endpoint per Mac. A result counts only if its
+    /// TXT `id` is its Bonjour instance name (every Mac publishes under its
+    /// DeviceID), so one service can't claim another Mac's ID. When a Mac
+    /// shows up more than once (several interfaces), the endpoint already in
+    /// use wins, then the first in a stable order.
+    static func select<Endpoint: Equatable>(_ candidates: [SyncBrowseCandidate<Endpoint>],
+                                            localID: DeviceID,
+                                            current: [DeviceID: Endpoint]) -> [DeviceID: (SyncAdvertisement, Endpoint)] {
+        var seen: [DeviceID: (SyncAdvertisement, Endpoint)] = [:]
+        let ordered = candidates.sorted { ($0.instanceName ?? "") < ($1.instanceName ?? "") }
+        for candidate in ordered {
+            guard let advertisement = SyncAdvertisement(txtFields: candidate.txt),
+                  let name = candidate.instanceName, DeviceID(name) == advertisement.deviceID,
+                  advertisement.deviceID != localID else { continue }
+            let id = advertisement.deviceID
+            if seen[id] == nil || current[id] == candidate.endpoint {
+                seen[id] = (advertisement, candidate.endpoint)
+            }
+        }
+        return seen
     }
 }

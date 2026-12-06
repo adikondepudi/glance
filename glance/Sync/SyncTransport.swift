@@ -37,6 +37,9 @@ protocol SyncTransport: AnyObject {
     /// Drops the channel to `peer` (e.g. it went silent). Reported as
     /// `disconnected`, then retried like any other failure.
     func disconnect(_ peer: DeviceID)
+    /// `peer` proved itself on its current channel; keep that channel over
+    /// any new one claiming the same DeviceID (`SyncLinkCore.markAuthenticated`).
+    func markAuthenticated(_ peer: DeviceID)
 }
 
 /// One bidirectional byte stream to another Mac: an NWConnection in

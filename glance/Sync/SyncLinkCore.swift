@@ -149,6 +149,8 @@ final class SyncLinkCore {
         var peer: DeviceID?
         /// Ready and identified: this is the channel envelopes go out on.
         var isActive = false
+        /// The coordinator proved the peer on this channel (`markAuthenticated`).
+        var isAuthenticated = false
         var decoder = SyncFrameDecoder()
 
         init(channel: SyncChannel, dialedByLocal: Bool, peer: DeviceID?, openedAt: TimeInterval) {
@@ -303,6 +305,15 @@ final class SyncLinkCore {
         link.channel.write(frame)
     }
 
+    /// The coordinator proved `peer` on its active channel (a sealed frame
+    /// opened). From then on no new channel claiming to be `peer` replaces
+    /// it: anyone can send a hello with any DeviceID. A real reconnect
+    /// succeeds once this channel closes or goes quiet and is dropped.
+    func markAuthenticated(_ peer: DeviceID) {
+        guard let key = activeByPeer[peer], let link = links[key] else { return }
+        link.isAuthenticated = true
+    }
+
     func disconnect(_ peer: DeviceID, now: TimeInterval) {
         guard let key = activeByPeer[peer], let link = links[key] else { return }
         drop(link, now: now)
@@ -323,9 +334,10 @@ final class SyncLinkCore {
     private func promote(_ link: Link, as peer: DeviceID) -> Bool {
         guard let localID else { return false }
         if let existingKey = activeByPeer[peer], let existing = links[existingKey], existing !== link {
-            let keepNew = SyncDialRule.keepsNewChannel(local: localID, remote: peer,
-                                                       existingDialedByLocal: existing.dialedByLocal,
-                                                       newDialedByLocal: link.dialedByLocal)
+            let keepNew = !existing.isAuthenticated
+                && SyncDialRule.keepsNewChannel(local: localID, remote: peer,
+                                                existingDialedByLocal: existing.dialedByLocal,
+                                                newDialedByLocal: link.dialedByLocal)
             guard keepNew else {
                 discard(link)
                 planner?.connected(peer)

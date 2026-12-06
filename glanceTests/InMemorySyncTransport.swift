@@ -232,6 +232,10 @@ final class InMemorySyncTransport: SyncTransport {
         core.disconnect(peer, now: network.now)
     }
 
+    func markAuthenticated(_ peer: DeviceID) {
+        core.markAuthenticated(peer)
+    }
+
     /// Dials `peer` regardless of the dial rule, to provoke a duplicate.
     func forceDial(_ peer: DeviceID) {
         network.dial(from: self, to: peer)

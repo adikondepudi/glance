@@ -411,6 +411,7 @@ final class SyncCoordinator: ObservableObject {
             let firstAuthenticated = !record.isAuthenticated
             record.isAuthenticated = true
             records[id] = record
+            if firstAuthenticated { transport.markAuthenticated(id) }
             receiveTrusted(message, from: id, firstAuthenticated: firstAuthenticated)
             return
         }
@@ -448,6 +449,9 @@ final class SyncCoordinator: ObservableObject {
             if isFirst && !record.isIncompatible { establishSession(with: id) }
 
         case .goodbye:
+            // Anyone can claim a paired Mac's ID in the clear; a paired Mac
+            // says goodbye sealed, or its connection just closes.
+            guard paired[id] == nil else { break }
             records[id] = nil
             pairingPeerGone(id)
 
