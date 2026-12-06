@@ -15,26 +15,93 @@ unsigned DMG for local testing with `./release.sh --no-upload`.
 
 > [!CAUTION]
 > **Never change the update handshake.** Each update is installed by the
-> version being *replaced*, and finished by the new one, so these are a
-> permanent contract between every version ever shipped and every future one:
+> version being *replaced* — the swap, the helper and any restore all run
+> from the old version — and finished by the new one. So these are a
+> permanent contract between every version ever shipped and every future
+> one (`UpdateTests.testUpdateHandshakeContractIsPinned` pins them):
 >
 > - the `updatePendingLaunch` defaults record (the JSON-encoded
 >   `PendingUpdateLaunch`: `version`, `previousVersion`, `appPath`,
 >   `previousAppPath`, `handshakePath`). Never rename or remove a key or field;
->   a new field must be optional;
-> - the handshake file names in that directory: `pending`, `confirmed` and
->   `rollback`, and what renaming one to another means;
-> - the update helper's arguments, in order, including
->   `--restore-previous-version`;
+>   a new field must be optional. The new version uses `handshakePath` as
+>   recorded, wherever it is (from 1.3.0, a `glance-update.*` folder in
+>   `~/Library/Caches/com.glance.app`), and its leftover sweep must keep it;
+> - the `updateFailedVersion` record (`FailedUpdate`: `version`, and
+>   `retryAfter` in seconds since 2001). A version that was opened and didn't
+>   start is skipped by every later version until a newer release (the
+>   distant future); any other failure waits three days;
+> - the `updateSiblingPaths` record (a JSON array of the hidden copies a swap
+>   made, swept by the version after it) and the name prefixes
+>   `glance-update.` (work and handshake folders), `.glance-update-` and
+>   `.glance-old-` (hidden copies next to the app);
+> - the handshake file names in that directory, and what renaming one to
+>   another means: `pending` → `confirmed` (the new version stays);
+>   `pending` → `rollback` (the old version's helper gave up waiting);
+>   `rollback` → `restoring` (the previous version is putting itself back),
+>   then `restoring` → `restored` (it's back: the new version quits) or
+>   `restoring` → `pending` (it couldn't: the new version is reopened);
+>   `rollback` → `confirmed` (a rollback claim nobody acted on within the
+>   grace period) and `restoring` → `confirmed` (the restorer died: nobody
+>   holds its lock and the new version is still in place);
+> - the handshake lock: the restorer holds an exclusive `flock` on
+>   `restoring` from before it claims it until it renames it again, so a new
+>   version that can take that lock knows the restorer died, and one that
+>   can't knows it's at work;
+> - the shared bundle lock: every running copy, in any account, holds a
+>   shared `flock` on the app bundle's directory, and a swap or restore takes
+>   it exclusively, so the bundle is never replaced under a running copy;
 > - the timing: the new version confirms after 10 seconds
->   (`launchConfirmationDelay`), well inside the 90 seconds older versions
->   wait for it (`launchConfirmationWindow`).
+>   (`launchConfirmationDelay`), well inside the 90 seconds the version being
+>   replaced waits for it (`launchConfirmationWindow`), and a new version that
+>   finds a rollback claim waits 30 seconds (`rollbackGrace`) to be stopped
+>   before taking the claim back.
+>
+> The update helper's arguments, `--restore-previous-version` and the
+> helper's `unopened` marker are *not* part of it: the helper, the restorer
+> and the restored copy are all the version being replaced.
+>
+> Also never sandbox Glance or move its defaults domain (`com.glance.app`):
+> the version after it would no longer see these records. And never add a
+> "quit if another instance is running" guard: during an update the helper
+> opens a new instance while the one that just quit may still be listed, and
+> the previous version restores itself while the new one may still run.
 >
 > Changing any of these strands every installed copy on manual updates (or
 > makes it roll back every update). The same goes for what older versions
 > look for in a release: the `vX.Y.Z` tag, the asset named exactly
-> `Glance-X.Y.Z.dmg`, the bundle id `com.glance.app`, and a Developer ID
-> signature from the **same team** as previous releases.
+> `Glance-X.Y.Z.dmg`, the bundle id `com.glance.app`, a Developer ID
+> signature from the **same team** as previous releases, and a build the
+> Mac can run (older versions refuse one whose `LSMinimumSystemVersion` is
+> newer than the Mac's macOS, or whose executable lacks the Mac's
+> architecture, before swapping it in).
+
+**Settings and stats migrations wait for the launch to be confirmed.** A
+new version can still be rolled back in its first couple of minutes, and the
+previous version then reads the same defaults. Run any migration through
+`UpdateManager.afterLaunchConfirmed`, never straight from launch.
+
+### What 1.3.0's updater does with a release
+
+The updater in 1.3.0 (and each later one, for the release after it) installs
+your release unattended, so know how it behaves:
+
+- It installs only the version the release feed offers in that session: a
+  downloaded update installs after a check returns exactly its version, and
+  is deleted as soon as a check returns any other (a newer release, or an
+  older one because yours was turned back into a draft). While GitHub can't
+  be reached, nothing installs.
+- Downloaded updates wait in `~/Library/Caches/com.glance.app`. A copy that
+  went missing or got damaged there is downloaded again, not counted as a
+  failure.
+- Before swapping, it refuses a build the Mac can't run (macOS version or
+  architecture), as a failed install that's retried after three days.
+- The helper stops a copy that hasn't quit after 20 seconds (SIGKILL), opens
+  the new version in the background (`open -n -g`), and logs each step
+  (`log show --last 1h --predicate 'process == "logger"' | grep glance-update`).
+  If `open` fails twice it puts the previous version back at once, and that
+  version is retried after three days rather than skipped for good.
+- A version that failed and may be retried is tried again as soon as its
+  wait is over, without a relaunch.
 
 ## Every release
 
@@ -64,15 +131,18 @@ unsigned DMG for local testing with `./release.sh --no-upload`.
    is generated for you.
 4. **Run the update test** below. Don't skip it: a release the previous
    version can't install never reaches anyone automatically.
-5. **Publish the draft** with "Set as the latest release" checked. GitHub
+5. **Run the rollback rehearsal** below. It's a hard gate: don't publish (which
+   tags the release) until it passes.
+6. **Publish the draft** with "Set as the latest release" checked. GitHub
    creates the `vX.Y.Z` tag at the draft's commit. This starts the rollout:
    installed copies pick it up on their next update check.
-6. **Update the Homebrew cask.** See "Updating the Homebrew cask" below.
+7. **Update the Homebrew cask.** See "Updating the Homebrew cask" below.
 
 **If a published release turns out broken,** never replace its DMG. Publish a
 fixed `X.Y.Z+1` as soon as possible. Turning the broken release back into a
-draft stops more copies from updating to it; copies that already have it get
-the fix as a normal update.
+draft stops more copies from updating to it, including copies that already
+downloaded it but haven't installed it yet (they delete it at their next
+check); copies that already have it get the fix as a normal update.
 
 ### The update test
 
@@ -114,6 +184,46 @@ installs updates.
    `plutil -extract CFBundleShortVersionString raw /Applications/glance.app/Contents/Info.plist`
    prints X.Y.Z.
 5. Clean up: `defaults delete com.glance.app debugUpdateFeedURL`.
+
+From 1.3.1 on, run the test twice: once with the previous release as the old
+side, and once with **this** release's commit as the old side (built as in
+step 1 with a lower `MARKETING_VERSION`). The previous release's updater
+installs this release; this release's updater will install the next one, and
+can't be fixed once it ships.
+
+### The rollback rehearsal
+
+The rollback (the new version doesn't start, so the previous one puts itself
+back) can't be unit tested end to end. Rehearse it on signed builds before
+every release, the way users get Glance:
+
+1. Create a fresh macOS user account and log in to it.
+2. Build the old side as in the update test, step 1, put it in a DMG, serve
+   it from the feed folder, and download it with Safari in the fresh account
+   (so it carries the quarantine flag). Drag it to `/Applications`, open it,
+   and point it at the feed (`debugUpdateFeedURL`).
+3. Serve, in turn, two broken builds of the release, each Developer ID signed
+   with the release's version, as `Glance-X.Y.Z.dmg` (reset the account's
+   Glance between runs: `defaults delete com.glance.app`, then reinstall the
+   old side):
+   - (a) one that aborts at once (`abort()` first thing in `GlanceMain.main`);
+   - (b) one that blocks its main thread (`while true { sleep(1) }` first
+     thing in `applicationDidFinishLaunching`).
+   Never commit these changes.
+4. Check for updates and let it install. Pass, for each: within about two
+   minutes the previous version is back in `/Applications` and running, as
+   one instance (`pgrep -lf glance`), with no prompt; no hidden
+   `.glance-old-*.app` is left behind for long; and the broken version isn't
+   downloaded or installed again (`defaults read com.glance.app
+   updateFailedVersion` names it, with a `retryAfter` far in the future).
+
+### Accepted trade-offs
+
+- **Unwatched installs.** A restart, logout or power loss between the swap
+  and the new version's confirmation leaves the new version in place with
+  nobody watching it: it confirms the next time it runs for 10 seconds.
+- **A normal quit confirms.** Quitting the new version within its first 10
+  seconds counts as a successful start, and the previous version is deleted.
 
 ### What `release.sh` does under the hood
 
