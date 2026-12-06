@@ -1,9 +1,10 @@
 # Releasing Glance
 
-This is the runbook for cutting a new release. It works today without an
-Apple Developer account (unsigned/ad-hoc DMG), and automatically upgrades to
-a signed + notarized DMG the moment the one-time setup below is done —
-`release.sh` detects which path to take, no flags needed.
+This is the runbook for cutting a new release. Publishing needs the
+one-time Apple Developer setup below: `release.sh` only uploads a DMG that is
+Developer ID signed and notarized, because installed copies only update to
+such a build. Without that setup you can still make an unsigned DMG for
+local testing with `./release.sh --no-upload`.
 
 ## Every release
 
@@ -11,50 +12,54 @@ a signed + notarized DMG the moment the one-time setup below is done —
    [SemVer](https://semver.org/) (`MAJOR.MINOR.PATCH`, e.g. `1.0.3` → `1.0.4`
    for a fix, `1.1.0` for a backwards-compatible feature, `2.0.0` for a
    breaking change).
-2. **Regenerate the Xcode project:**
-   ```bash
-   xcodegen generate
-   ```
-3. **Run the release script:**
+2. **Run the release script:**
    ```bash
    ./release.sh
    ```
-   This builds the Release configuration, signs + notarizes it (if a
-   Developer ID identity is available — see below), builds the DMG, and
-   creates/updates the GitHub release with the DMG attached.
+   This regenerates the Xcode project, builds the Release configuration,
+   checks the built app's version matches `project.yml`, signs + notarizes
+   it, builds the DMG, and creates/updates the GitHub release with the DMG
+   attached.
 
    To build and test everything except the GitHub upload (e.g. to verify a
    DMG locally before publishing), use:
    ```bash
    ./release.sh --no-upload
    ```
-4. **Update the Homebrew cask.** See "Updating the Homebrew cask" below.
+3. **Update the Homebrew cask.** See "Updating the Homebrew cask" below.
 
 ### What `release.sh` does under the hood
 
-- Builds `glance.app` in Release configuration via `xcodebuild`.
 - Looks for a **"Developer ID Application"** codesigning identity via
   `security find-identity -v -p codesigning` (override with the
-  `SIGN_IDENTITY` env var to force a specific identity).
+  `SIGN_IDENTITY` env var to force a specific identity). Without one it
+  stops before building, unless `--no-upload` is given.
+- Always runs `xcodegen generate` (so a stale `glance.xcodeproj` can't build
+  the previous version), then builds `glance.app` in Release configuration
+  via `xcodebuild`.
+- Aborts unless the built app's `CFBundleShortVersionString` equals
+  `MARKETING_VERSION` in `project.yml` — the DMG and tag are named after it,
+  and the updater rejects a download whose version doesn't match its release.
   - **Identity found:** codesigns the app (`--options runtime --timestamp`
     with the app's entitlements), builds the DMG, codesigns the DMG,
     submits it to Apple's notary service with `xcrun notarytool submit
     --wait`, staples the notarization ticket, and verifies the result with
     a Gatekeeper (`spctl`) assessment. Any failure in this chain aborts the
     script loudly (non-zero exit, notarization log printed on rejection).
-  - **No identity found:** builds and packages the DMG exactly as before
-    (ad-hoc signed by Xcode's default build settings, no notarization) and
-    prints a note pointing back here.
+  - **No identity found (`--no-upload` only):** builds and packages the DMG
+    ad-hoc signed by Xcode's default build settings, without notarization,
+    for local testing, and prints a note pointing back here.
 - Creates the DMG via `create-dmg` if installed, else falls back to
   `hdiutil`.
 - Creates or updates the `vX.Y.Z` GitHub release via `gh`, uploading the DMG
-  — skipped entirely with `--no-upload`.
+  — skipped entirely with `--no-upload`, and refused for any build that
+  wasn't signed and notarized.
 
 ## One-time Apple Developer setup
 
-Do this once (per machine, and per developer if the team grows) to unlock
-the signed + notarized path. Until this is done, `release.sh` keeps working
-exactly as it does today — nothing breaks by skipping this section.
+Do this once (per machine, and per developer if the team grows). Until it's
+done, `release.sh` refuses to publish; `./release.sh --no-upload` still makes
+an unsigned DMG for local testing.
 
 1. **Enroll in the Apple Developer Program** ($99/year):
    https://developer.apple.com/programs/enroll/
