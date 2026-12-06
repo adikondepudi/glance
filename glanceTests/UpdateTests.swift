@@ -493,6 +493,48 @@ final class UpdateTests: XCTestCase {
         XCTAssertEqual(decision("1.3.1-beta.1"), .discard)
     }
 
+    /// The feed's answer stands for ten minutes of wall-clock time; no
+    /// answer, an older one, or one from the future (clock moved back) is stale.
+    func testTheFeedsAnswerExpires() {
+        let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        func fresh(_ age: TimeInterval?) -> Bool {
+            UpdateInstallTiming.isFeedAnswerFresh(answeredAt: age.map { now - $0 }, now: now)
+        }
+        XCTAssertTrue(fresh(0))
+        XCTAssertTrue(fresh(UpdateInstallTiming.feedAnswerLifetime))
+        XCTAssertFalse(fresh(UpdateInstallTiming.feedAnswerLifetime + 1), "stale")
+        XCTAssertFalse(fresh(8 * 60 * 60), "slept overnight")
+        XCTAssertFalse(fresh(nil), "no answer yet")
+        XCTAssertFalse(fresh(-60), "the clock moved backwards")
+        XCTAssertEqual(UpdateInstallTiming.feedAnswerLifetime, 10 * 60)
+    }
+
+    /// A staged update installs only from a fresh answer offering exactly its
+    /// version; with a stale one it checks first: on Update every time, for an
+    /// automatic install at most once per quarter of an hour.
+    func testAStagedUpdateInstallsOnlyFromAFreshAnswer() {
+        let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        let interval = UpdateInstallTiming.checkBeforeInstallInterval
+        func gate(feed: String? = "1.3.1", age: TimeInterval?, lastCheck: TimeInterval? = nil,
+                  user: Bool = false) -> UpdateInstallTiming.InstallGate {
+            UpdateInstallTiming.installGate(staged: v("1.3.1"), feedLatest: feed.map(v), answeredAt: age.map { now - $0 },
+                                            lastCheckBeforeInstall: lastCheck.map { now - $0 }, userInitiated: user,
+                                            now: now)
+        }
+        XCTAssertEqual(gate(age: 60), .install)
+        XCTAssertEqual(gate(age: 60, user: true), .install)
+        XCTAssertEqual(gate(feed: "1.3.0", age: 60), .wait, "a fresh answer offers another version")
+        XCTAssertEqual(gate(feed: nil, age: nil), .checkFirst, "no answer yet")
+        XCTAssertEqual(gate(age: 11 * 60), .checkFirst, "stale: check before installing")
+        XCTAssertEqual(gate(age: 11 * 60, lastCheck: 60), .wait, "checked a minute ago: wait")
+        XCTAssertEqual(gate(age: 11 * 60, lastCheck: interval - 1), .wait)
+        XCTAssertEqual(gate(age: 11 * 60, lastCheck: interval), .checkFirst)
+        XCTAssertEqual(gate(age: 11 * 60, lastCheck: -3600), .checkFirst, "the clock moved backwards")
+        XCTAssertEqual(gate(age: -60, lastCheck: 60), .wait, "an answer from the future is stale")
+        XCTAssertEqual(gate(age: 11 * 60, lastCheck: 60, user: true), .checkFirst, "Update always checks first")
+        XCTAssertEqual(interval, 15 * 60)
+    }
+
     func testBackgroundDownloadsStayOffExpensiveAndLowDataNetworks() {
         let background = UpdateInstaller.downloadConfiguration(userInitiated: false)
         XCTAssertFalse(background.allowsExpensiveNetworkAccess)

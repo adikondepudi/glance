@@ -85,11 +85,14 @@ previous version then reads the same defaults. Run any migration through
 The updater in 1.3.0 (and each later one, for the release after it) installs
 your release unattended, so know how it behaves:
 
-- It installs only the version the release feed offers in that session: a
-  downloaded update installs after a check returns exactly its version, and
-  is deleted as soon as a check returns any other (a newer release, or an
-  older one because yours was turned back into a draft). While GitHub can't
-  be reached, nothing installs.
+- It installs only the version the release feed offers right now: a
+  downloaded update installs only if a check from the last 10 minutes (wall
+  clock, so time asleep counts) returned exactly its version. With an older
+  answer it checks again first (for automatic installs at most once every
+  15 minutes) and installs only from that new answer. A check that returns
+  any other version (a newer release, or an older one because yours was
+  turned back into a draft) deletes the download. While GitHub can't be
+  reached, nothing installs.
 - Downloaded updates wait in `~/Library/Caches/com.glance.app`. A copy that
   went missing or got damaged there is downloaded again, not counted as a
   failure.
@@ -142,9 +145,11 @@ your release unattended, so know how it behaves:
 
 **If a published release turns out broken,** never replace its DMG. Publish a
 fixed `X.Y.Z+1` as soon as possible. Turning the broken release back into a
-draft stops more copies from updating to it, including copies that already
-downloaded it but haven't installed it yet (they delete it at their next
-check); copies that already have it get the fix as a normal update.
+draft stops installs on any Mac that checks the feed before installing, and
+every install checks first unless the Mac's last answer is under 10 minutes
+old: a Mac that already downloaded it deletes it at that check. A Mac
+already mid-install (its check passed and the swap is under way) can still
+finish. Copies that already have it get the fix as a normal update.
 
 ### The update test
 
