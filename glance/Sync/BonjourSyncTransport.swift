@@ -6,7 +6,9 @@ import os.log
 /// `SyncTransport` over the local network: advertises `_glance-sync._tcp`
 /// with NWListener, finds other Macs with NWBrowser, and talks
 /// length-prefixed JSON over plain TCP NWConnections. Peer-to-peer Wi-Fi
-/// (AWDL) is off, so traffic stays on the network the Macs are joined to.
+/// (AWDL), cellular, and VPN and other tunnel interfaces are never used, so
+/// traffic stays on the network the Macs are joined to (Wi-Fi, Ethernet or
+/// Thunderbolt Bridge).
 ///
 /// Network.framework objects can go quietly dead across sleep and network
 /// changes, so the whole stack (listener, browser, connections) is rebuilt
@@ -17,6 +19,9 @@ import os.log
 final class BonjourSyncTransport: SyncTransport, @unchecked Sendable {
     static let serviceType = "_glance-sync._tcp"
     private static let connectTimeoutSeconds = 5
+    /// Interface name prefixes of VPN and other tunnels (`utun3`, `ipsec0`,
+    /// `ppp0`, `gif0`, `stf0`).
+    static let tunnelInterfacePrefixes = ["utun", "ipsec", "ppp", "gif", "stf"]
 
     /// Main thread only.
     var onEvent: (@MainActor (SyncTransportEvent) -> Void)?
@@ -38,8 +43,9 @@ final class BonjourSyncTransport: SyncTransport, @unchecked Sendable {
     private var endpoints: [DeviceID: NWEndpoint] = [:]
     private var dialWakeup: DispatchWorkItem?
     private var pathMonitor: NWPathMonitor?
-    /// The latest network path; nil until the monitor reports the first one,
-    /// which the listener and browser wait for.
+    /// The latest network path; nil until the monitor reports the first one.
+    /// The listener and browser wait for it, so they know which interfaces
+    /// are tunnels.
     private var currentPath: NWPath?
     private var restartPolicy = SyncRestartPolicy()
     private var restartTimer: DispatchWorkItem?
@@ -118,15 +124,23 @@ final class BonjourSyncTransport: SyncTransport, @unchecked Sendable {
 
     private static var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
-    private static func parameters() -> NWParameters {
+    private static func parameters(excluding tunnels: [NWInterface]) -> NWParameters {
         let tcp = NWProtocolTCP.Options()
         tcp.connectionTimeout = connectTimeoutSeconds
         let parameters = NWParameters(tls: nil, tcp: tcp)
         parameters.includePeerToPeer = false
-        // The local network only: no VPN tunnels (utun is "other") or
-        // cellular. `isLocalNetwork` checks each accepted peer as a backstop.
-        parameters.prohibitedInterfaceTypes = [.other, .cellular]
+        // The local network only: cellular by type, VPN and other tunnels by
+        // name, since by type they're "other", like Thunderbolt Bridge, which
+        // sync should use. `isLocalNetwork` checks each accepted peer as a
+        // backstop.
+        parameters.prohibitedInterfaceTypes = [.cellular]
+        parameters.prohibitedInterfaces = tunnels
         return parameters
+    }
+
+    /// The tunnel interfaces on the current path, to keep sync off them.
+    private var tunnelInterfaces: [NWInterface] {
+        currentPath?.availableInterfaces.filter { Self.isTunnel($0.name) } ?? []
     }
 
     private static func service(for advertisement: SyncAdvertisement) -> NWListener.Service {
@@ -186,7 +200,7 @@ final class BonjourSyncTransport: SyncTransport, @unchecked Sendable {
         let generation = self.generation
 
         do {
-            let listener = try NWListener(using: Self.parameters())
+            let listener = try NWListener(using: Self.parameters(excluding: tunnelInterfaces))
             listener.service = Self.service(for: advertisement)
             listener.newConnectionHandler = { [weak self] connection in
                 guard let self, self.generation == generation else {
@@ -318,7 +332,7 @@ final class BonjourSyncTransport: SyncTransport, @unchecked Sendable {
                 core.dialFailed(peer, now: now)
                 continue
             }
-            let channel = ConnectionChannel(NWConnection(to: endpoint, using: Self.parameters()))
+            let channel = ConnectionChannel(NWConnection(to: endpoint, using: Self.parameters(excluding: tunnelInterfaces)))
             core.outboundStarted(channel, to: peer, now: now)
             run(channel, outbound: true)
         }
@@ -436,6 +450,15 @@ extension BonjourSyncTransport {
             }
         }
         return seen
+    }
+}
+
+extension BonjourSyncTransport {
+    /// Whether the interface named `interfaceName` is a VPN or other tunnel
+    /// rather than a link to the local network (Wi-Fi `en0`, Ethernet `en5`,
+    /// Thunderbolt Bridge `bridge0`). Sync never listens or dials on one.
+    static func isTunnel(_ interfaceName: String) -> Bool {
+        tunnelInterfacePrefixes.contains { interfaceName.hasPrefix($0) }
     }
 }
 

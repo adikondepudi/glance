@@ -1,8 +1,9 @@
+import Network
 import XCTest
 @testable import glance
 
-/// The transport's restart decisions, as pure logic plus the coordinator
-/// over the in-memory network. No sockets, no sleeps: time is passed in.
+/// The transport's restart decisions and its interface filter, as pure
+/// logic plus the coordinator over the in-memory network. No sockets, no sleeps: time is passed in.
 @MainActor
 final class SyncTransportRobustnessTests: XCTestCase {
     private let idA = DeviceID("00000000-0000-0000-0000-00000000000a")!  // lower: dials
@@ -110,6 +111,17 @@ final class SyncTransportRobustnessTests: XCTestCase {
         XCTAssertNil(policy.lastPath)
         XCTAssertFalse(policy.pathUpdated(Path(isSatisfied: true, interfaces: ["en5"]), now: 2),
                        "the first path after a reset is a new baseline")
+    }
+
+    // MARK: - Interfaces
+
+    func testTunnelsAreRefusedAndLocalLinksAllowed() {
+        for name in ["bridge0", "en0", "en1", "en5", "lo0"] {
+            XCTAssertFalse(BonjourSyncTransport.isTunnel(name), name)
+        }
+        for name in ["utun0", "utun3", "ipsec0", "ppp0", "gif0", "stf0"] {
+            XCTAssertTrue(BonjourSyncTransport.isTunnel(name), name)
+        }
     }
 
     // MARK: - Restart
