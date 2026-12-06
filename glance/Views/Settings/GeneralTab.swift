@@ -160,6 +160,23 @@ struct GeneralTab: View {
                     Spacer()
                     updateStatusView
                 }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle("Install updates automatically", isOn: $settings.installUpdatesAutomatically)
+                        .disabled(!updateManager.canInstallInPlace)
+                        .onChange(of: settings.installUpdatesAutomatically) {
+                            updateManager.automaticInstallSettingChanged()
+                        }
+                    Group {
+                        if updateManager.canInstallInPlace {
+                            Text("Glance installs updates when you step away or quit, never during a break.")
+                        } else {
+                            Text("This copy of Glance can't update itself, so updates open the release page.")
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
             }
 
             Section("Data") {
@@ -204,14 +221,65 @@ struct GeneralTab: View {
                     .foregroundStyle(.secondary)
             }
         case .available(let version):
-            HStack(spacing: 6) {
-                Text("v\(version) available")
-                    .foregroundStyle(.orange)
-                Button("Download") {
-                    updateManager.openReleasePage()
+            switch updateManager.installState {
+            case .idle:
+                HStack(spacing: 6) {
+                    Text("v\(version) available")
+                        .foregroundStyle(.orange)
+                    Button("Update") {
+                        updateManager.updateNow()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+            case .downloading(let fraction):
+                HStack(spacing: 6) {
+                    Text("Downloading Glance \(version)…")
+                        .foregroundStyle(.secondary)
+                    if let fraction {
+                        ProgressView(value: fraction)
+                            .frame(width: 80)
+                    } else {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+                }
+            case .verifying, .installing:
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Group {
+                        if updateManager.installState == .verifying {
+                            Text("Verifying Glance \(version)…")
+                        } else {
+                            Text("Installing Glance \(version)…")
+                        }
+                    }
+                    .foregroundStyle(.secondary)
+                }
+            case .ready:
+                HStack(spacing: 6) {
+                    Text("Glance \(version) is ready to install")
+                        .foregroundStyle(.secondary)
+                    Button("Install Now") {
+                        updateManager.updateNow()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                }
+            case .failed(let failure):
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                        .accessibilityHidden(true)
+                    Text("Couldn't update Glance")
+                        .foregroundStyle(.secondary)
+                        .help(failure.message)
+                    Button("Open Release Page") {
+                        updateManager.openReleasePage()
+                    }
+                    .controlSize(.small)
+                }
             }
         case .error:
             HStack(spacing: 6) {

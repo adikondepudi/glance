@@ -49,6 +49,8 @@ Glance runs as a menu bar app — look for the icon in the top-right of your scr
 
 **Keyboard Shortcuts** — `Cmd+Shift+B` to start a break, `Cmd+Shift+P` to pause/resume.
 
+**Updates** — Updates itself in one click, or on its own while you're away (never during a break). Each update's Developer ID signature is checked before it's installed.
+
 **Lightweight** — About 20 MB of memory and under 0.1% of one CPU core while idle (measured on an M1 Pro, macOS 27).
 
 **Languages** — English, Spanish, French, German, Portuguese (Brazil), Japanese and Simplified Chinese. Glance follows your Mac's language (or pick one per app in System Settings → General → Language & Region).

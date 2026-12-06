@@ -28,31 +28,93 @@ struct MenuBarView: View {
 
     private var updateBanner: some View {
         HStack(spacing: 8) {
-            Image(systemName: "arrow.down.circle.fill")
-                .foregroundStyle(.blue)
+            Image(systemName: isUpdateFailed ? "exclamationmark.triangle.fill" : "arrow.down.circle.fill")
+                .foregroundStyle(isUpdateFailed ? .orange : .blue)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Glance \(updateManager.latestVersion) available")
+            VStack(alignment: .leading, spacing: 3) {
+                Text(updateBannerTitle)
                     .font(.caption.weight(.medium))
+                switch updateManager.installState {
+                case .downloading(let fraction):
+                    if let fraction {
+                        ProgressView(value: fraction)
+                            .controlSize(.small)
+                    } else {
+                        ProgressView()
+                            .progressViewStyle(.linear)
+                            .controlSize(.small)
+                    }
+                case .failed(let failure):
+                    Text(failure.message)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                default:
+                    EmptyView()
+                }
             }
             Spacer()
-            Button("Update") {
-                updateManager.openReleasePage()
+            switch updateManager.installState {
+            case .idle:
+                Button("Update") {
+                    updateManager.updateNow()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            case .ready:
+                Button("Install Now") {
+                    updateManager.updateNow()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            case .failed:
+                Button("Open Release Page") {
+                    updateManager.openReleasePage()
+                }
+                .controlSize(.small)
+            case .verifying, .installing:
+                ProgressView()
+                    .controlSize(.small)
+            case .downloading:
+                EmptyView()
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
-            Button {
-                updateManager.dismissUpdate()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.caption2)
+            if updateManager.installState != .installing {
+                Button {
+                    updateManager.dismissUpdate()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption2)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Dismiss update")
+                .foregroundStyle(.secondary)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Dismiss update")
-            .foregroundStyle(.secondary)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
+    }
+
+    private var isUpdateFailed: Bool {
+        if case .failed = updateManager.installState { return true }
+        return false
+    }
+
+    private var updateBannerTitle: String {
+        let version = updateManager.latestVersion
+        switch updateManager.installState {
+        case .idle:
+            return String(localized: "Glance \(version) available")
+        case .downloading:
+            return String(localized: "Downloading Glance \(version)…", comment: "Argument is a version number")
+        case .verifying:
+            return String(localized: "Verifying Glance \(version)…", comment: "Argument is a version number; checking the download's code signature")
+        case .ready:
+            return String(localized: "Glance \(version) is ready to install", comment: "Argument is a version number; the update is downloaded and verified")
+        case .installing:
+            return String(localized: "Installing Glance \(version)…", comment: "Argument is a version number")
+        case .failed:
+            return String(localized: "Couldn't update Glance", comment: "An update failed to download or install")
+        }
     }
 
     private var stateIcon: String {
