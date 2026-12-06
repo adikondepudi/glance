@@ -17,7 +17,7 @@ struct WellnessTab: View {
                 if settings.blinkReminderEnabled {
                     HStack {
                         Text("Remind every")
-                        Picker("", selection: $settings.blinkReminderInterval) {
+                        Picker("Blink reminder interval", selection: $settings.blinkReminderInterval) {
                             Text("5 minutes").tag(5)
                             Text("10 minutes").tag(10)
                             Text("15 minutes").tag(15)
@@ -50,7 +50,7 @@ struct WellnessTab: View {
                 if settings.postureReminderEnabled {
                     HStack {
                         Text("Remind every")
-                        Picker("", selection: $settings.postureReminderInterval) {
+                        Picker("Posture reminder interval", selection: $settings.postureReminderInterval) {
                             Text("15 minutes").tag(15)
                             Text("20 minutes").tag(20)
                             Text("30 minutes").tag(30)
@@ -156,6 +156,7 @@ struct WellnessTab: View {
             Image(systemName: reminder.icon)
                 .foregroundStyle(reminder.enabled ? Color.accentColor : Color.secondary)
                 .frame(width: 22)
+                .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(reminder.displayTitle)
@@ -174,8 +175,9 @@ struct WellnessTab: View {
             }
             .buttonStyle(.borderless)
             .help("Edit reminder")
+            .accessibilityLabel("Edit \(reminder.displayTitle)")
 
-            Toggle("Enabled", isOn: Binding(
+            Toggle("\(reminder.displayTitle) enabled", isOn: Binding(
                 get: { reminder.enabled },
                 set: { newValue in
                     var updated = reminder

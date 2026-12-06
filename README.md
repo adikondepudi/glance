@@ -36,7 +36,7 @@ Glance runs as a menu bar app — look for the icon in the top-right of your scr
 
 **Wellness** — Optional blink and posture reminders via macOS notifications, plus up to five custom reminders (drink water, stretch, breathe, stand up, or your own) that wait while you're paused or on a break.
 
-**Customization** — Choose break backgrounds (gradients, solid colors, custom images), sounds, custom messages, and skip difficulty (casual, balanced, or hardcore). Option to lock screen on break or delay breaks while typing.
+**Customization** — Choose break backgrounds (gradients, solid colors, custom images), sounds, custom messages, and skip difficulty (casual, balanced, or hardcore). Option to lock screen on break, delay breaks while typing, or keep the break screen up until you choose Back to work.
 
 **Automations** — Run AppleScripts or shell commands when breaks start or end. Pause music, change Slack status, enable Do Not Disturb — whatever you want.
 

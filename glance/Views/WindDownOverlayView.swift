@@ -23,6 +23,7 @@ struct WindDownOverlayView: View {
                 Image(systemName: "moon.stars")
                     .font(.system(size: 48, weight: .ultraLight))
                     .foregroundStyle(.white.opacity(0.7))
+                    .accessibilityHidden(true)
 
                 Text(windDownManager.currentMessage)
                     .font(.system(size: 22, weight: .light, design: .rounded))
@@ -55,6 +56,7 @@ struct WindDownOverlayView: View {
             .opacity(appear ? 1 : 0)
         }
         .onAppear {
+            // A plain fade, so it already suits Reduce Motion.
             withAnimation(.easeOut(duration: 0.6)) {
                 appear = true
             }

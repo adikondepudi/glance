@@ -30,7 +30,8 @@ final class BreakManagerTests: XCTestCase {
         "timerModeRaw", "pomodoroWorkMinutes", "pomodoroShortBreakSeconds",
         "pomodoroLongBreakSeconds", "pomodoroLongBreakAfter",
         "skipDifficulty", "maxPostponesPerDay",
-        "delayWhileTyping", "lockOnBreak",
+        "delayWhileTyping", "lockOnBreak", "keepBreakUntilEnded",
+        "allowEarlyEnd", "earlyEndThreshold",
         "showPreBreakReminder", "preBreakReminderSeconds",
         "smartPauseCooldown",
         "playSoundOnBreakStart", "playSoundOnBreakEnd",
@@ -80,6 +81,7 @@ final class BreakManagerTests: XCTestCase {
         settings.maxPostponesPerDay = 0
         settings.delayWhileTyping = false
         settings.lockOnBreak = false
+        settings.keepBreakUntilEnded = false
         settings.showPreBreakReminder = false
         settings.playSoundOnBreakStart = false
         settings.playSoundOnBreakEnd = false
@@ -709,5 +711,210 @@ final class BreakManagerTests: XCTestCase {
         let movementEvents = movementEventsRecorded(since: mark)
         XCTAssertEqual(movementEvents.count, 1)
         XCTAssertEqual(movementEvents.first?.moved, false, "verification must use the true elapsed time (40s) including the snooze extension, not the original pre-snooze duration (10s)")
+    }
+
+    // MARK: - Keep the break up until I end it
+
+    private func eventCount(_ type: StatsEventType, since mark: Int) -> Int {
+        StatsManager.shared.todayStats.events.suffix(from: mark).filter { $0.type == type }.count
+    }
+
+    func testKeepBreakUpWaitsForBackToWorkAndCountsOnce() {
+        settings.keepBreakUntilEnded = true
+        settings.shortBreakInterval = 5
+        settings.shortBreakDuration = 3
+        bm.resetForTesting()
+
+        bm.startBreak(isLong: false)
+        let countBefore = bm.shortBreakCount
+        let mark = StatsManager.shared.todayStats.events.count
+        for _ in 0..<3 { bm.breakTick() }
+
+        XCTAssertEqual(bm.state, .onBreak(isLong: false), "the overlay stays up when the countdown ends")
+        XCTAssertTrue(bm.isAwaitingBackToWork)
+        XCTAssertEqual(bm.shortBreakCount, countBefore + 1, "the break counts as completed at countdown end")
+        XCTAssertEqual(eventCount(.breakCompleted, since: mark), 1)
+        XCTAssertTrue(bm.canSkip)
+        XCTAssertFalse(bm.canMakeCurrentBreakQuick)
+
+        // Nothing that can happen while it waits may count it again.
+        for _ in 0..<10 { bm.breakTick() }
+        bm.snoozeBreak(extraSeconds: 60)
+        bm.runWatchdogForTesting()
+        XCTAssertEqual(bm.state, .onBreak(isLong: false), "the watchdog must not end a deliberately waiting break")
+        XCTAssertEqual(bm.secondsIntoBreak, 3)
+        XCTAssertEqual(bm.currentBreakDuration, 3, "snooze is meaningless once the countdown is done")
+
+        bm.backToWork()
+        XCTAssertEqual(bm.state, .working)
+        XCTAssertFalse(bm.isAwaitingBackToWork)
+        XCTAssertEqual(bm.secondsUntilBreak, 5 * 60, "the work countdown starts fresh when the user ends the break")
+        XCTAssertEqual(bm.shortBreakCount, countBefore + 1)
+        XCTAssertEqual(eventCount(.breakCompleted, since: mark), 1, "recorded exactly once")
+        XCTAssertEqual(eventCount(.breakSkipped, since: mark), 0)
+
+        bm.backToWork() // no-op once back at work
+        XCTAssertEqual(bm.shortBreakCount, countBefore + 1)
+    }
+
+    func testBreakStillAutoDismissesWithSettingOff() {
+        settings.shortBreakDuration = 3
+        bm.resetForTesting()
+
+        bm.startBreak(isLong: false)
+        for _ in 0..<3 { bm.breakTick() }
+        XCTAssertEqual(bm.state, .working)
+        XCTAssertFalse(bm.isAwaitingBackToWork)
+    }
+
+    func testHardcoreMustFinishCountdownButCanThenLeave() {
+        settings.keepBreakUntilEnded = true
+        settings.skipDifficultyRaw = SkipDifficulty.hardcore.rawValue
+        settings.shortBreakDuration = 3
+        bm.resetForTesting()
+
+        bm.startBreak(isLong: false)
+        bm.breakTick()
+        bm.backToWork()
+        bm.skipCurrentBreak()
+        XCTAssertEqual(bm.state, .onBreak(isLong: false), "hardcore still requires finishing the countdown")
+        XCTAssertFalse(bm.isAwaitingBackToWork)
+
+        bm.breakTick()
+        bm.breakTick()
+        XCTAssertTrue(bm.isAwaitingBackToWork)
+        let mark = StatsManager.shared.todayStats.events.count
+        bm.skipCurrentBreak() // double-Escape / Skip intent on a finished break
+        XCTAssertEqual(bm.state, .working)
+        XCTAssertEqual(bm.breaksSkippedCount, 0, "leaving a finished break isn't a skip")
+        XCTAssertEqual(eventCount(.breakSkipped, since: mark), 0)
+        XCTAssertEqual(eventCount(.breakCompleted, since: mark), 0, "already counted at countdown end")
+    }
+
+    func testIdleAndEarlyEndWhileWaitingDoNotDoubleCount() {
+        settings.keepBreakUntilEnded = true
+        settings.idleDetectionEnabled = true
+        settings.idleThresholdSeconds = 60
+        settings.allowEarlyEnd = true
+        settings.earlyEndThreshold = 0.7
+        settings.shortBreakDuration = 3
+        bm.resetForTesting()
+
+        bm.startBreak(isLong: false)
+        for _ in 0..<3 { bm.breakTick() }
+        let count = bm.shortBreakCount
+        let mark = StatsManager.shared.todayStats.events.count
+
+        IdleDetector.idleTimeOverrideForTesting = 3600 // walked away for an hour
+        bm.checkIdleForTesting()
+        XCTAssertEqual(bm.state, .onBreak(isLong: false), "coming back still shows the finished overlay")
+        XCTAssertTrue(bm.isAwaitingBackToWork)
+        XCTAssertEqual(eventCount(.idleStarted, since: mark), 0)
+
+        IdleDetector.idleTimeOverrideForTesting = 0
+        bm.checkIdleForTesting()
+        bm.endBreakEarly()
+        XCTAssertEqual(bm.state, .working)
+        XCTAssertEqual(bm.shortBreakCount, count)
+        XCTAssertEqual(eventCount(.breakCompleted, since: mark), 0)
+    }
+
+    func testPauseWhileWaitingClearsTheWaitWithoutCountingAgain() {
+        settings.keepBreakUntilEnded = true
+        settings.shortBreakDuration = 3
+        bm.resetForTesting()
+
+        bm.startBreak(isLong: false)
+        for _ in 0..<3 { bm.breakTick() }
+        let count = bm.shortBreakCount
+
+        bm.pauseByUser()
+        XCTAssertEqual(bm.state, .paused)
+        XCTAssertFalse(bm.isAwaitingBackToWork)
+        bm.resumeByUser()
+        XCTAssertEqual(bm.state, .working)
+        XCTAssertEqual(bm.shortBreakCount, count)
+    }
+
+    func testMovementBreakIsVerifiedOnceAtCountdownEnd() {
+        settings.keepBreakUntilEnded = true
+        settings.longBreakEnabled = true
+        settings.movementBreaksEnabled = true
+        settings.longBreakDuration = 30
+        bm.resetForTesting()
+        IdleDetector.idleTimeOverrideForTesting = 9999
+
+        bm.startLongBreakNow()
+        let mark = StatsManager.shared.todayStats.events.count
+        for _ in 0..<30 { bm.breakTick() }
+        XCTAssertTrue(bm.isAwaitingBackToWork)
+        XCTAssertEqual(movementEventsRecorded(since: mark).count, 1)
+        XCTAssertEqual(movementEventsRecorded(since: mark).first?.moved, true)
+
+        bm.backToWork()
+        XCTAssertEqual(movementEventsRecorded(since: mark).count, 1, "Back to work must not verify again")
+        XCTAssertEqual(bm.breaksSinceLongBreak, 0)
+    }
+
+    func testMakeItQuickPastShortLengthWaitsForBackToWork() {
+        settings.keepBreakUntilEnded = true
+        settings.longBreakEnabled = true
+        settings.shortBreakDuration = 20
+        settings.longBreakDuration = 300
+        bm.resetForTesting()
+
+        bm.startLongBreakNow()
+        for _ in 0..<25 { bm.breakTick() }
+        let count = bm.shortBreakCount
+        bm.makeCurrentBreakQuick()
+        XCTAssertEqual(bm.state, .onBreak(isLong: true), "trimming the countdown to nothing finishes it, like the countdown running out")
+        XCTAssertTrue(bm.isAwaitingBackToWork)
+        XCTAssertEqual(bm.shortBreakCount, count + 1)
+
+        bm.backToWork()
+        XCTAssertEqual(bm.state, .working)
+        XCTAssertEqual(bm.shortBreakCount, count + 1)
+        XCTAssertEqual(bm.breaksSinceLongBreak, 0)
+    }
+
+    func testPomodoroCycleAdvancesOnceWhenKeptUp() {
+        settings.keepBreakUntilEnded = true
+        settings.timerModeRaw = TimerMode.pomodoro.rawValue
+        settings.pomodoroWorkMinutes = 25
+        settings.pomodoroShortBreakSeconds = 300
+        settings.pomodoroLongBreakAfter = 4
+        bm.resetForTesting()
+
+        bm.startBreakNow()
+        for _ in 0..<300 { bm.breakTick() }
+        XCTAssertTrue(bm.isAwaitingBackToWork)
+        XCTAssertEqual(bm.pomodoroCycle, 1)
+        bm.backToWork()
+        XCTAssertEqual(bm.pomodoroCycle, 1)
+        XCTAssertEqual(bm.secondsUntilBreak, 25 * 60)
+    }
+
+    func testLingeringOnFinishedBreakCountsAsLongBreak() {
+        settings.keepBreakUntilEnded = true
+        settings.longBreakEnabled = true
+        settings.longBreakInterval = 3
+        settings.shortBreakDuration = 20
+        settings.longBreakDuration = 300
+        bm.resetForTesting()
+
+        // A short wait keeps the cadence where it was...
+        bm.startBreakNow()
+        for _ in 0..<20 { bm.breakTick() }
+        bm.backdateFinishedBreakForTesting(by: 60)
+        bm.backToWork()
+        XCTAssertEqual(bm.breaksSinceLongBreak, 1)
+
+        // ...but staying away at least a long break's length counts as one.
+        bm.startBreakNow()
+        for _ in 0..<20 { bm.breakTick() }
+        bm.backdateFinishedBreakForTesting(by: 400)
+        bm.backToWork()
+        XCTAssertEqual(bm.breaksSinceLongBreak, 0)
+        XCTAssertFalse(bm.isLongBreakDue)
     }
 }

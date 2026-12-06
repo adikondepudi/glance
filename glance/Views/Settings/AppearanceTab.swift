@@ -23,7 +23,7 @@ struct AppearanceTab: View {
                             Text("Start Color")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
-                            ColorPicker("", selection: Binding(
+                            ColorPicker("Start color", selection: Binding(
                                 get: { Color(hex: settings.breakGradientStart) },
                                 set: { settings.breakGradientStart = $0.hexString }
                             ))
@@ -34,7 +34,7 @@ struct AppearanceTab: View {
                             Text("End Color")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
-                            ColorPicker("", selection: Binding(
+                            ColorPicker("End color", selection: Binding(
                                 get: { Color(hex: settings.breakGradientEnd) },
                                 set: { settings.breakGradientEnd = $0.hexString }
                             ))
@@ -80,7 +80,7 @@ struct AppearanceTab: View {
                 case .solid:
                     HStack {
                         Text("Color")
-                        ColorPicker("", selection: Binding(
+                        ColorPicker("Color", selection: Binding(
                             get: { Color(hex: settings.breakSolidColor) },
                             set: { settings.breakSolidColor = $0.hexString }
                         ))
@@ -140,6 +140,7 @@ struct AppearanceTab: View {
         }
         .buttonStyle(.plain)
         .help(name)
+        .accessibilityLabel("\(name) preset")
     }
 
     private func pickImage() {

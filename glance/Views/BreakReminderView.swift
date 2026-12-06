@@ -3,6 +3,7 @@ import AppKit
 
 struct BreakReminderView: View {
     @EnvironmentObject var breakManager: BreakManager
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var appear = false
 
     var body: some View {
@@ -19,7 +20,8 @@ struct BreakReminderView: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
         .shadow(color: .black.opacity(0.15), radius: 12, y: 4)
         .opacity(appear ? 1 : 0)
-        .offset(y: appear ? 0 : -8)
+        // Under Reduce Motion it only fades in.
+        .offset(y: appear || reduceMotion ? 0 : -8)
         .onAppear {
             withAnimation(.easeOut(duration: 0.3)) {
                 appear = true
@@ -56,10 +58,12 @@ struct BreakReminderView: View {
             Image(systemName: "eye")
                 .font(.title3)
                 .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text("\(breakManager.nextBreakIsLong ? "Long break" : "Break") in \(breakManager.formattedTimeUntilBreak)")
                     .font(.headline)
+                    .accessibilityLabel("\(breakManager.nextBreakIsLong ? "Long break" : "Break") in \(Accessibility.spokenDuration(breakManager.secondsUntilBreak))")
                 Text(breakManager.currentMessage)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -91,10 +95,12 @@ struct BreakReminderView: View {
                     breakManager.postponeBreak(seconds: 60)
                 }
                 .disabled(!breakManager.canPostpone)
+                .accessibilityLabel("Postpone 1 minute")
                 Button("+5m") {
                     breakManager.postponeBreak(seconds: 300)
                 }
                 .disabled(!breakManager.canPostpone)
+                .accessibilityLabel("Postpone 5 minutes")
                 Button("Skip") {
                     breakManager.skipBreak()
                 }
