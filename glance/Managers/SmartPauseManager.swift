@@ -13,28 +13,28 @@ class SmartPauseManager: ObservableObject {
         let runningApps = NSWorkspace.shared.runningApplications
 
         if settings.detectMeetings && isMeetingActive(runningApps) {
-            return "Meeting or Call"
+            return String(localized: "Meeting or Call", comment: "Why breaks are paused; shown in the menu bar")
         }
         if settings.detectMicrophone {
             microphone.start()
-            if microphone.isInUse { return "Microphone in Use" }
+            if microphone.isInUse { return String(localized: "Microphone in Use", comment: "Why breaks are paused; shown in the menu bar") }
         } else {
             microphone.stop()
         }
         if settings.detectScreenRecording && isScreenRecording(runningApps) {
-            return "Screen Recording"
+            return String(localized: "Screen Recording", comment: "Why breaks are paused; shown in the menu bar")
         }
         if settings.detectScreenshots && isScreenshotToolActive(runningApps) {
-            return "Screenshot Tool"
+            return String(localized: "Screenshot Tool", comment: "Why breaks are paused; shown in the menu bar")
         }
         if settings.detectFullscreenGaming && isFullscreenGameRunning() {
-            return "Fullscreen Gaming"
+            return String(localized: "Fullscreen Gaming", comment: "Why breaks are paused; shown in the menu bar")
         }
         if settings.detectVideoPlayback && isVideoPlaying(runningApps) {
-            return "Video Playback"
+            return String(localized: "Video Playback", comment: "Why breaks are paused; shown in the menu bar")
         }
         if isDeepFocusAppActive(runningApps) {
-            return "Deep Focus App"
+            return String(localized: "Deep Focus App", comment: "Why breaks are paused; shown in the menu bar")
         }
         return nil
     }

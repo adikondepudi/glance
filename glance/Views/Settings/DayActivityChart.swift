@@ -70,7 +70,7 @@ struct DayActivityChart: View {
         }
     }
 
-    private func legendItem(color: Color, label: String) -> some View {
+    private func legendItem(color: Color, label: LocalizedStringKey) -> some View {
         HStack(spacing: 4) {
             Circle()
                 .fill(color)

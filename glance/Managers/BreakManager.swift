@@ -736,8 +736,8 @@ class BreakManager: ObservableObject {
 
     var formattedTimeSinceLastBreak: String {
         let mins = secondsSinceLastBreak / 60
-        if mins < 1 { return "Just started" }
-        return "\(mins)m without a break"
+        if mins < 1 { return String(localized: "Just started", comment: "Time since the last break, under a minute") }
+        return String(localized: "\(mins)m without a break", comment: "Minutes since the last break, abbreviated")
     }
 
     // MARK: - Smart Pause
@@ -831,9 +831,9 @@ class BreakManager: ObservableObject {
             allowEarlyStart: !countdownPostponedByUser
         )
 
-        if case .inEvent = decision { return "Calendar Event" }
+        if case .inEvent = decision { return String(localized: "Calendar Event", comment: "Why breaks are paused; shown in the menu bar") }
         if let until = calendarHoldUntil {
-            if now < until { return "Upcoming Event" }
+            if now < until { return String(localized: "Upcoming Event", comment: "Why breaks are paused; shown in the menu bar") }
             calendarHoldUntil = nil
         }
 
@@ -842,7 +842,7 @@ class BreakManager: ObservableObject {
             return nil
         case .holdUntil(let end):
             calendarHoldUntil = end
-            return "Upcoming Event"
+            return String(localized: "Upcoming Event", comment: "Why breaks are paused; shown in the menu bar")
         case .startEarly(let start):
             if state == .working || state == .reminding {
                 let seconds = max(0, Int(start.timeIntervalSince(now).rounded(.up)))
@@ -1002,7 +1002,7 @@ class BreakManager: ObservableObject {
 
     var formattedPomodoroCycle: String {
         let current = (pomodoroCycle % settings.pomodoroLongBreakAfter) + 1
-        return "Cycle \(current)/\(settings.pomodoroLongBreakAfter)"
+        return String(localized: "Cycle \(current)/\(settings.pomodoroLongBreakAfter)", comment: "Pomodoro cycle progress, e.g. Cycle 2/4")
     }
 
     // MARK: - Schedule
@@ -1088,10 +1088,10 @@ class BreakManager: ObservableObject {
     /// breaks with the feature off are untouched.
     private func randomMessage(isLong: Bool = false) -> String {
         if isLong && settings.movementBreaksEnabled {
-            return settings.movementMessages.randomElement() ?? "Stand up and move for a few minutes"
+            return settings.movementMessages.randomElement() ?? String(localized: "Stand up and move for a few minutes", comment: "Default movement break prompt")
         }
         let messages = settings.customMessages
-        return messages.randomElement() ?? "Look away and rest your eyes"
+        return messages.randomElement() ?? String(localized: "Look away and rest your eyes", comment: "Default break message")
     }
 
     /// How much idle time right at break end is tolerated as "just reaching
@@ -1242,7 +1242,7 @@ class BreakManager: ObservableObject {
         if mins > 0 {
             return String(format: "%d:%02d", mins, secs)
         }
-        return "\(secs)s"
+        return String(localized: "\(secs)s", comment: "Seconds left in a break, abbreviated")
     }
 
     // MARK: - Testing Support

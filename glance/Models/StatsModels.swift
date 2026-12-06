@@ -120,4 +120,12 @@ enum StatsTimeRange: String, CaseIterable {
     case today = "Today"
     case week = "Week"
     case month = "Month"
+
+    var displayName: String {
+        switch self {
+        case .today: return String(localized: "Today", comment: "Stats time range")
+        case .week: return String(localized: "Week", comment: "Stats time range")
+        case .month: return String(localized: "Month", comment: "Stats time range")
+        }
+    }
 }

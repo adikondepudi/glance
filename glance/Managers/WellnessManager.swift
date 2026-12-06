@@ -104,15 +104,15 @@ class WellnessManager: ObservableObject {
 
     private func showBlinkReminder() {
         showNotification(
-            title: "Blink 👀",
-            body: "Remember to blink! Keep your eyes moist and comfortable."
+            title: String(localized: "Blink 👀", comment: "Blink reminder notification title"),
+            body: String(localized: "Remember to blink! Keep your eyes moist and comfortable.", comment: "Blink reminder notification body")
         )
     }
 
     private func showPostureReminder() {
         showNotification(
-            title: "Posture Check 🧘",
-            body: "Sit up straight, relax your shoulders, and adjust your screen."
+            title: String(localized: "Posture Check 🧘", comment: "Posture reminder notification title"),
+            body: String(localized: "Sit up straight, relax your shoulders, and adjust your screen.", comment: "Posture reminder notification body")
         )
     }
 

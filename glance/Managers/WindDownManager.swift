@@ -142,12 +142,12 @@ class WindDownManager: ObservableObject {
         }
 
         if settings.windDownEscalation && dismissCount >= 3 {
-            return "You've been working late for a while now. Please consider stopping for the night."
+            return String(localized: "You've been working late for a while now. Please consider stopping for the night.", comment: "Wind-down message shown after work hours")
         } else if settings.windDownEscalation && dismissCount >= 1 {
-            return "It's getting late. Think about wrapping up soon."
+            return String(localized: "It's getting late. Think about wrapping up soon.", comment: "Wind-down message shown after work hours")
         }
 
-        return "It's past your work hours. Time to wind down."
+        return String(localized: "It's past your work hours. Time to wind down.", comment: "Wind-down message shown after work hours")
     }
 }
 

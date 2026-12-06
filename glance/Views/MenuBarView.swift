@@ -62,13 +62,13 @@ struct MenuBarView: View {
 
     private var stateDescription: String {
         switch breakManager.state {
-        case .working: return "Working"
-        case .reminding: return "Break coming up"
-        case .onBreak(let isLong): return isLong ? "Long break" : "Short break"
-        case .paused: return "Paused"
-        case .smartPaused(let reason): return "Paused — \(reason)"
-        case .idle: return "Idle"
-        case .outsideSchedule: return "Outside schedule"
+        case .working: return String(localized: "Working", comment: "Current state, shown in the menu bar popover")
+        case .reminding: return String(localized: "Break coming up", comment: "Current state, shown in the menu bar popover")
+        case .onBreak(let isLong): return isLong ? String(localized: "Long break", comment: "Current state, shown in the menu bar popover") : String(localized: "Short break", comment: "Current state, shown in the menu bar popover")
+        case .paused: return String(localized: "Paused", comment: "Current state, shown in the menu bar popover")
+        case .smartPaused(let reason): return String(localized: "Paused — \(reason)", comment: "Argument is why breaks are paused, e.g. Meeting or Call")
+        case .idle: return String(localized: "Idle", comment: "Current state, shown in the menu bar popover")
+        case .outsideSchedule: return String(localized: "Outside schedule", comment: "Current state, shown in the menu bar popover")
         }
     }
 
@@ -119,13 +119,13 @@ struct MenuBarView: View {
             .accessibilityAddTraits(.updatesFrequently)
 
             HStack(spacing: 12) {
-                Label("\(breakManager.shortBreakCount)", systemImage: "arrow.clockwise")
+                Label(breakManager.shortBreakCount.formatted(), systemImage: "arrow.clockwise")
                     .help("Breaks taken")
                     .accessibilityLabel("Breaks taken: \(breakManager.shortBreakCount)")
                 Label(formatDuration(breakManager.totalScreenTime), systemImage: "desktopcomputer")
                     .help("Screen time")
                     .accessibilityLabel("Screen time: \(formatDuration(breakManager.totalScreenTime))")
-                Label("\(StatsManager.shared.todayStats.screenScore)", systemImage: "chart.bar")
+                Label(StatsManager.shared.todayStats.screenScore.formatted(), systemImage: "chart.bar")
                     .help("Screen Score")
                     .accessibilityLabel("Screen Score: \(StatsManager.shared.todayStats.screenScore)")
             }
@@ -152,11 +152,11 @@ struct MenuBarView: View {
     private var timerAccessibilityValue: String {
         switch breakManager.state {
         case .working, .reminding:
-            return "\(Accessibility.spokenDuration(breakManager.secondsUntilBreak)) until your next break"
+            return String(localized: "\(Accessibility.spokenDuration(breakManager.secondsUntilBreak)) until your next break", comment: "VoiceOver value; argument is a spoken duration")
         case .onBreak:
-            if breakManager.isAwaitingBackToWork { return "Finished" }
+            if breakManager.isAwaitingBackToWork { return String(localized: "Finished", comment: "VoiceOver value when the break countdown has ended") }
             let remaining = max(0, breakManager.currentBreakDuration - breakManager.secondsIntoBreak)
-            return "\(Accessibility.spokenDuration(remaining)) left"
+            return String(localized: "\(Accessibility.spokenDuration(remaining)) left", comment: "VoiceOver value; argument is a spoken duration")
         default:
             return ""
         }
@@ -265,9 +265,9 @@ struct MenuBarView: View {
         let hours = Int(seconds) / 3600
         let mins = (Int(seconds) % 3600) / 60
         if hours > 0 {
-            return "\(hours)h \(mins)m"
+            return String(localized: "\(hours)h \(mins)m", comment: "Compact duration in hours and minutes")
         }
-        return "\(mins)m"
+        return String(localized: "\(mins)m", comment: "Compact duration in minutes")
     }
 }
 

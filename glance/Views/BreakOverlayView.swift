@@ -159,12 +159,12 @@ struct BreakOverlayView: View {
     }
 
     private var countdownAccessibilityValue: String {
-        if breakManager.isAwaitingBackToWork { return "Finished" }
+        if breakManager.isAwaitingBackToWork { return String(localized: "Finished", comment: "VoiceOver value when the break countdown has ended") }
         let remaining = max(0, breakManager.currentBreakDuration - breakManager.secondsIntoBreak)
-        return "\(Accessibility.spokenDuration(remaining)) left"
+        return String(localized: "\(Accessibility.spokenDuration(remaining)) left", comment: "VoiceOver value; argument is a spoken duration")
     }
 
-    private func overlayButton(_ title: String, prominent: Bool = false, action: @escaping () -> Void) -> some View {
+    private func overlayButton(_ title: LocalizedStringKey, prominent: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 13, weight: .medium))

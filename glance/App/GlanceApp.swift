@@ -166,15 +166,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         case .working, .reminding:
             statusItem.button?.title = " \(breakManager.formattedTimeUntilBreak)"
         case .onBreak:
-            statusItem.button?.title = " Break"
+            statusItem.button?.title = " " + String(localized: "Break", comment: "Menu bar text while a break is in progress")
         case .paused:
-            statusItem.button?.title = " Paused"
+            statusItem.button?.title = " " + String(localized: "Paused", comment: "Menu bar text while breaks are paused")
         case .smartPaused(let reason):
             statusItem.button?.title = " \(reason)"
         case .idle:
-            statusItem.button?.title = " Idle"
+            statusItem.button?.title = " " + String(localized: "Idle", comment: "Menu bar text while the user is away")
         case .outsideSchedule:
-            statusItem.button?.title = " Off"
+            statusItem.button?.title = " " + String(localized: "Off", comment: "Menu bar text outside scheduled work hours")
         }
     }
 
@@ -194,22 +194,22 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func showContextMenu() {
         let menu = NSMenu()
 
-        menu.addItem(NSMenuItem(title: "Start Break", action: #selector(contextStartBreak), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: String(localized: "Start Break", comment: "Menu bar icon right-click menu item"), action: #selector(contextStartBreak), keyEquivalent: ""))
         menu.addItem(NSMenuItem.separator())
 
         // Check pause state on main actor
         let isPaused = MainActor.assumeIsolated { breakManager.isPausedByUser }
         if isPaused {
-            menu.addItem(NSMenuItem(title: "Resume", action: #selector(contextResume), keyEquivalent: ""))
+            menu.addItem(NSMenuItem(title: String(localized: "Resume", comment: "Menu bar icon right-click menu item"), action: #selector(contextResume), keyEquivalent: ""))
         } else {
-            menu.addItem(NSMenuItem(title: "Pause", action: #selector(contextPause), keyEquivalent: ""))
+            menu.addItem(NSMenuItem(title: String(localized: "Pause", comment: "Menu bar icon right-click menu item"), action: #selector(contextPause), keyEquivalent: ""))
         }
 
         menu.addItem(NSMenuItem.separator())
-        menu.addItem(NSMenuItem(title: "Check for Updates…", action: #selector(contextCheckForUpdates), keyEquivalent: ""))
-        menu.addItem(NSMenuItem(title: "Settings…", action: #selector(contextOpenSettings), keyEquivalent: ","))
+        menu.addItem(NSMenuItem(title: String(localized: "Check for Updates…", comment: "Menu bar icon right-click menu item"), action: #selector(contextCheckForUpdates), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: String(localized: "Settings…", comment: "Menu bar icon right-click menu item"), action: #selector(contextOpenSettings), keyEquivalent: ","))
         menu.addItem(NSMenuItem.separator())
-        menu.addItem(NSMenuItem(title: "Quit Glance", action: #selector(contextQuit), keyEquivalent: "q"))
+        menu.addItem(NSMenuItem(title: String(localized: "Quit Glance", comment: "Menu bar icon right-click menu item"), action: #selector(contextQuit), keyEquivalent: "q"))
 
         for item in menu.items {
             item.target = self
@@ -244,14 +244,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let alert = NSAlert()
         switch state {
         case .upToDate:
-            alert.messageText = "You're up to date"
-            alert.informativeText = "Glance \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") is the latest version."
+            let current = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+            alert.messageText = String(localized: "You're up to date")
+            alert.informativeText = String(localized: "Glance \(current) is the latest version.", comment: "Argument is a version number")
             alert.alertStyle = .informational
         case .available(let version):
-            alert.messageText = "Update Available"
-            alert.informativeText = "Glance \(version) is available."
-            alert.addButton(withTitle: "Download")
-            alert.addButton(withTitle: "Later")
+            alert.messageText = String(localized: "Update Available")
+            alert.informativeText = String(localized: "Glance \(version) is available.", comment: "Argument is a version number")
+            alert.addButton(withTitle: String(localized: "Download", comment: "Update alert button"))
+            alert.addButton(withTitle: String(localized: "Later", comment: "Update alert button"))
             alert.alertStyle = .informational
             let response = alert.runModal()
             if response == .alertFirstButtonReturn {
@@ -259,8 +260,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return
         case .error:
-            alert.messageText = "Update Check Failed"
-            alert.informativeText = "Could not check for updates. Please try again later."
+            alert.messageText = String(localized: "Update Check Failed")
+            alert.informativeText = String(localized: "Could not check for updates. Please try again later.")
             alert.alertStyle = .warning
         default:
             return
@@ -347,9 +348,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func announceBreakStarted() {
         guard case .onBreak(let isLong) = breakManager.state else { return }
-        let kind = breakManager.isMovementBreak ? "Movement break" : (isLong ? "Long break" : "Break")
         let duration = Accessibility.spokenDuration(breakManager.currentBreakDuration)
-        Accessibility.announce("\(kind) started, \(duration). \(breakManager.currentMessage)")
+        let message = breakManager.currentMessage
+        let announcement: String
+        if breakManager.isMovementBreak {
+            announcement = String(localized: "Movement break started, \(duration). \(message)", comment: "VoiceOver; arguments are the spoken duration and the break message")
+        } else if isLong {
+            announcement = String(localized: "Long break started, \(duration). \(message)", comment: "VoiceOver; arguments are the spoken duration and the break message")
+        } else {
+            announcement = String(localized: "Break started, \(duration). \(message)", comment: "VoiceOver; arguments are the spoken duration and the break message")
+        }
+        Accessibility.announce(announcement)
     }
 
     @objc private func handleDismissBreakOverlay() {
@@ -362,10 +371,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             guard self.breakManager.isAwaitingBackToWork else {
-                Accessibility.announce("Break's over.")
+                Accessibility.announce(String(localized: "Break's over.", comment: "VoiceOver announcement"))
                 return
             }
-            Accessibility.announce("Break's over. Press Return to get back to work.")
+            Accessibility.announce(String(localized: "Break's over. Press Return to get back to work.", comment: "VoiceOver announcement"))
             // The finished overlay waits for "Back to work" — make sure it has
             // the keyboard so Return reaches it even if another app was
             // activated mid-break.
@@ -379,8 +388,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.showReminderWindow()
-            let kind = self.breakManager.nextBreakIsLong ? "Long break" : "Break"
-            Accessibility.announce("\(kind) in \(Accessibility.spokenDuration(self.breakManager.secondsUntilBreak)).")
+            let spoken = Accessibility.spokenDuration(self.breakManager.secondsUntilBreak)
+            Accessibility.announce(self.breakManager.nextBreakIsLong
+                ? String(localized: "Long break in \(spoken).", comment: "VoiceOver; argument is a spoken duration")
+                : String(localized: "Break in \(spoken).", comment: "VoiceOver; argument is a spoken duration"))
         }
     }
 
@@ -562,7 +573,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         let hostingController = NSHostingController(rootView: onboardingView)
         let window = NSWindow(contentViewController: hostingController)
-        window.title = "Welcome to Glance"
+        window.title = String(localized: "Welcome to Glance", comment: "Onboarding window title")
         window.styleMask = [.titled, .closable]
         window.center()
         window.isReleasedWhenClosed = false

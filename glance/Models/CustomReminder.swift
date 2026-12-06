@@ -49,7 +49,27 @@ struct CustomReminder: Codable, Identifiable, Equatable {
     /// Title shown in the notification and the settings list.
     var displayTitle: String {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "Reminder" : trimmed
+        return trimmed.isEmpty ? String(localized: "Reminder", comment: "Title of a custom reminder that has no name") : trimmed
+    }
+
+    /// VoiceOver name for one of `iconChoices`.
+    static func iconAccessibilityName(_ icon: String) -> String {
+        switch icon {
+        case "bell.fill": return String(localized: "Bell", comment: "Reminder icon name (VoiceOver)")
+        case "drop.fill": return String(localized: "Water drop", comment: "Reminder icon name (VoiceOver)")
+        case "figure.flexibility": return String(localized: "Stretching figure", comment: "Reminder icon name (VoiceOver)")
+        case "wind": return String(localized: "Wind", comment: "Reminder icon name (VoiceOver)")
+        case "figure.stand": return String(localized: "Standing figure", comment: "Reminder icon name (VoiceOver)")
+        case "figure.walk": return String(localized: "Walking figure", comment: "Reminder icon name (VoiceOver)")
+        case "eye": return String(localized: "Eye", comment: "Reminder icon name (VoiceOver)")
+        case "cup.and.saucer.fill": return String(localized: "Cup", comment: "Reminder icon name (VoiceOver)")
+        case "pills.fill": return String(localized: "Pills", comment: "Reminder icon name (VoiceOver)")
+        case "leaf.fill": return String(localized: "Leaf", comment: "Reminder icon name (VoiceOver)")
+        case "sun.max.fill": return String(localized: "Sun", comment: "Reminder icon name (VoiceOver)")
+        case "heart.fill": return String(localized: "Heart", comment: "Reminder icon name (VoiceOver)")
+        default:
+            return icon.replacingOccurrences(of: ".fill", with: "").replacingOccurrences(of: ".", with: " ")
+        }
     }
 
     /// The interval in seconds, clamped to `intervalRange`.
@@ -66,7 +86,7 @@ struct CustomReminder: Codable, Identifiable, Equatable {
         let formatter = DateComponentsFormatter()
         formatter.unitsStyle = .full
         formatter.allowedUnits = [.hour, .minute]
-        return formatter.string(from: TimeInterval(clampedInterval(minutes) * 60)) ?? "\(minutes) minutes"
+        return formatter.string(from: TimeInterval(clampedInterval(minutes) * 60)) ?? String(localized: "\(minutes) minutes")
     }
 
     // MARK: Codable
@@ -122,10 +142,10 @@ extension CustomReminder {
 
         var title: String {
             switch self {
-            case .drinkWater: return "Drink water"
-            case .stretch: return "Stretch"
-            case .breathe: return "Breathe"
-            case .standUp: return "Stand up"
+            case .drinkWater: return String(localized: "Drink water", comment: "Built-in reminder preset title")
+            case .stretch: return String(localized: "Stretch", comment: "Built-in reminder preset title")
+            case .breathe: return String(localized: "Breathe", comment: "Built-in reminder preset title")
+            case .standUp: return String(localized: "Stand up", comment: "Built-in reminder preset title")
             }
         }
 
@@ -138,17 +158,18 @@ extension CustomReminder {
             }
         }
 
-        /// A new, enabled reminder for this preset.
+        /// A new, enabled reminder for this preset. Title and message are
+        /// localized once, here, and then belong to the user like typed text.
         func makeReminder() -> CustomReminder {
             switch self {
             case .drinkWater:
-                return CustomReminder(title: title, message: "Time for a glass of water.", icon: icon, intervalMinutes: 60)
+                return CustomReminder(title: title, message: String(localized: "Time for a glass of water.", comment: "Built-in reminder preset message"), icon: icon, intervalMinutes: 60)
             case .stretch:
-                return CustomReminder(title: title, message: "Roll your shoulders and stretch your neck, back, and wrists.", icon: icon, intervalMinutes: 45)
+                return CustomReminder(title: title, message: String(localized: "Roll your shoulders and stretch your neck, back, and wrists.", comment: "Built-in reminder preset message"), icon: icon, intervalMinutes: 45)
             case .breathe:
-                return CustomReminder(title: title, message: "Take three slow, deep breaths.", icon: icon, intervalMinutes: 30)
+                return CustomReminder(title: title, message: String(localized: "Take three slow, deep breaths.", comment: "Built-in reminder preset message"), icon: icon, intervalMinutes: 30)
             case .standUp:
-                return CustomReminder(title: title, message: "Stand up and move around for a minute.", icon: icon, intervalMinutes: 30)
+                return CustomReminder(title: title, message: String(localized: "Stand up and move around for a minute.", comment: "Built-in reminder preset message"), icon: icon, intervalMinutes: 30)
             }
         }
     }

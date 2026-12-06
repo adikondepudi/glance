@@ -26,7 +26,8 @@ enum Accessibility {
     /// A countdown as words ("4 minutes, 30 seconds") — VoiceOver reads
     /// "4:30" digit by digit.
     static func spokenDuration(_ seconds: Int) -> String {
-        guard seconds > 0 else { return "0 seconds" }
-        return durationFormatter.string(from: TimeInterval(seconds)) ?? "\(seconds) seconds"
+        let fallback = String(localized: "\(max(0, seconds)) seconds", comment: "Spoken duration")
+        guard seconds > 0 else { return fallback }
+        return durationFormatter.string(from: TimeInterval(seconds)) ?? fallback
     }
 }

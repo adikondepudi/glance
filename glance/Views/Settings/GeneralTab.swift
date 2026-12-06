@@ -52,7 +52,7 @@ struct GeneralTab: View {
                     set: { settings.menuBarStyle = $0 }
                 )) {
                     ForEach(MenuBarStyle.allCases, id: \.self) { style in
-                        Text(style.rawValue).tag(style)
+                        Text(style.displayName).tag(style)
                     }
                 }
 
@@ -86,23 +86,23 @@ struct GeneralTab: View {
 
             Section("Keyboard Shortcuts") {
                 LabeledContent("Start break now") {
-                    Text("⌘⇧B")
+                    Text(verbatim: "⌘⇧B")
                         .font(.system(.body, design: .monospaced))
                 }
                 LabeledContent("Start long break") {
-                    Text("⌘⇧L")
+                    Text(verbatim: "⌘⇧L")
                         .font(.system(.body, design: .monospaced))
                 }
                 LabeledContent("Pause / Resume") {
-                    Text("⌘⇧P")
+                    Text(verbatim: "⌘⇧P")
                         .font(.system(.body, design: .monospaced))
                 }
                 LabeledContent("Postpone 1 min") {
-                    Text("⌘⇧1")
+                    Text(verbatim: "⌘⇧1")
                         .font(.system(.body, design: .monospaced))
                 }
                 LabeledContent("Postpone 5 min") {
-                    Text("⌘⇧5")
+                    Text(verbatim: "⌘⇧5")
                         .font(.system(.body, design: .monospaced))
                 }
             }
