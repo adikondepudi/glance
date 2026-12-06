@@ -254,8 +254,8 @@ class BreakManager: ObservableObject {
         totalScreenTime += 1
         secondsSinceLastBreak += 1
 
-        // Check scheduled breaks
-        checkScheduledBreaks()
+        // A scheduled break starting this tick replaces the countdown's own.
+        if checkScheduledBreaks() { return }
 
         // Pre-break reminder — fire once we're within the lead time (not just on an
         // exact tick match, which can be skipped by a postpone landing below it),
@@ -323,6 +323,8 @@ class BreakManager: ObservableObject {
     // MARK: - Break Sequence
 
     private func startBreakSequence(isRetry: Bool = false) {
+        // Never start (or smart-pause) a break on top of one already running.
+        if case .onBreak = state { return }
         // A pending retry is only valid while we're still in the limbo it created:
         // if the user paused, went idle, or a fresh work timer is running, abandon it.
         if isRetry {
@@ -434,7 +436,8 @@ class BreakManager: ObservableObject {
     }
 
     private func breakTimerTick(isLong: Bool) {
-        guard !isAwaitingBackToWork else { return }
+        // A break timer outliving its break must not end whatever came next.
+        guard case .onBreak = state, !isAwaitingBackToWork else { return }
         secondsIntoBreak += 1
 
         if secondsIntoBreak >= currentBreakDuration {
@@ -1058,17 +1061,19 @@ class BreakManager: ObservableObject {
 
     // MARK: - Scheduled Breaks
 
-    private func checkScheduledBreaks() {
+    /// Starts a scheduled break due this minute. Returns whether one started.
+    @discardableResult
+    private func checkScheduledBreaks() -> Bool {
         let scheduled = settings.scheduledBreaks.filter { $0.enabled }
-        guard !scheduled.isEmpty else { return }
+        guard !scheduled.isEmpty else { return false }
 
         let now = Calendar.current.dateComponents([.weekday, .hour, .minute], from: Date())
-        guard let weekday = now.weekday, let hour = now.hour, let minute = now.minute else { return }
+        guard let weekday = now.weekday, let hour = now.hour, let minute = now.minute else { return false }
 
         let currentMinute = hour * 60 + minute
 
         // Only check once per minute
-        guard currentMinute != lastScheduledBreakCheckMinute else { return }
+        guard currentMinute != lastScheduledBreakCheckMinute else { return false }
         lastScheduledBreakCheckMinute = currentMinute
 
         // Reset triggered set at midnight
@@ -1092,8 +1097,9 @@ class BreakManager: ObservableObject {
             let isLong = sb.durationSeconds >= 120
             currentMessage = sb.name.isEmpty ? randomMessage(isLong: isLong) : sb.name
             startBreak(isLong: isLong, durationOverride: sb.durationSeconds)
-            return
+            return true
         }
+        return false
     }
 
     // MARK: - Pomodoro

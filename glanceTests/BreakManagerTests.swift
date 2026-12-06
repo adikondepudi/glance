@@ -1475,6 +1475,41 @@ final class BreakManagerTests: XCTestCase {
         XCTAssertEqual(bm.breaksSinceLongBreak, 0, "10 minutes away counts as the long break")
         XCTAssertEqual(loggedEvents(since: mark, [.breakSkipped, .breakCompleted]), [], "already logged as completed; pausing adds nothing")
     }
+
+    /// The countdown reaching 0 on the tick a scheduled break starts must not
+    /// start a second break on top of it (calendar off), or smart-pause the
+    /// scheduled break for an event in progress (calendar on).
+    func testScheduledBreakOnTheSameTickAsTheCountdownStartsOnce() {
+        settings.shortBreakDuration = 20
+        bm.resetForTesting()
+
+        // Scheduled for this minute and the next, in case the clock rolls over.
+        func scheduleNow() {
+            let now = Date()
+            settings.scheduledBreaks = [now, now.addingTimeInterval(60)].map { date in
+                let c = Calendar.current.dateComponents([.hour, .minute], from: date)
+                return ScheduledBreak(name: "Stretch", hour: c.hour!, minute: c.minute!,
+                                      durationSeconds: 45, activeDays: Set(1...7))
+            }
+        }
+
+        bm.postponeBreak(seconds: 1)
+        scheduleNow()
+        let mark = statsMark
+        bm.tick()
+        XCTAssertEqual(bm.state, .onBreak(isLong: false))
+        XCTAssertEqual(bm.currentBreakDuration, 45, "the scheduled break is the one running")
+        XCTAssertEqual(loggedEvents(since: mark, [.breakStarted]).count, 1, "exactly one break starts")
+
+        settings.scheduledBreaks = []
+        bm.resetForTesting()
+        useCalendar([calendarEvent(-10, 30)], leadMinutes: 0) // in progress
+        bm.postponeBreak(seconds: 1)
+        scheduleNow()
+        bm.tick()
+        XCTAssertEqual(bm.state, .onBreak(isLong: false), "the scheduled break isn't smart-paused out from under itself")
+        XCTAssertEqual(bm.currentBreakDuration, 45)
+    }
 }
 
 @MainActor
