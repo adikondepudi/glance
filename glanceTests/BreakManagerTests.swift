@@ -195,7 +195,8 @@ final class BreakManagerTests: XCTestCase {
         settings.skipDifficultyRaw = SkipDifficulty.casual.rawValue
         bm.skipBreak()
         XCTAssertEqual(bm.state, .working, "a successful mid-break skip ends the break and returns to working")
-        XCTAssertEqual(bm.shortBreakCount, shortBreakCountBefore + 1, "the skipped break should still count as completed for cadence purposes")
+        XCTAssertEqual(bm.shortBreakCount, shortBreakCountBefore, "a skipped break isn't a break taken")
+        XCTAssertEqual(bm.breaksSinceLongBreak, 1, "the skipped break still advances the long-break cadence")
         // Fixed semantics (was previously dead code): endBreak() no longer
         // unconditionally zeroes breaksSkippedCount out from under a mid-break
         // skip — skipCurrentBreak()'s increment now actually sticks, the same
@@ -227,6 +228,31 @@ final class BreakManagerTests: XCTestCase {
         for _ in 0..<20 { bm.breakTick() } // let this one run to completion
         XCTAssertEqual(bm.state, .working)
         XCTAssertEqual(bm.breaksSkippedCount, 0, "a break that actually completes (not skipped) should reset the streak")
+    }
+
+    /// The day's stats count a mid-break skip once, as a skip. It used to be
+    /// recorded as both skipped and completed (and bump "Breaks taken"), so
+    /// one skipped break read as a 50% completion rate.
+    func testMidBreakSkipIsRecordedAsSkippedNotCompleted() {
+        settings.shortBreakDuration = 20
+        bm.resetForTesting()
+        let today = { StatsManager.shared.todayStats }
+        let completedBefore = today().breaksCompleted
+        let skippedBefore = today().breaksSkipped
+
+        bm.startBreak(isLong: false)
+        bm.breakTick()
+        bm.skipCurrentBreak()
+
+        XCTAssertEqual(bm.state, .working)
+        XCTAssertEqual(today().breaksSkipped, skippedBefore + 1)
+        XCTAssertEqual(today().breaksCompleted, completedBefore, "a skipped break must not also be recorded as completed")
+        XCTAssertEqual(bm.shortBreakCount, 0, "Breaks taken must not count a skip")
+
+        bm.startBreak(isLong: false)
+        for _ in 0..<20 { bm.breakTick() }
+        XCTAssertEqual(today().breaksCompleted, completedBefore + 1, "a break that runs its course is still recorded as completed")
+        XCTAssertEqual(bm.shortBreakCount, 1)
     }
 
     // MARK: - postpone honors its limits

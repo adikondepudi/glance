@@ -382,7 +382,12 @@ class BreakManager: ObservableObject {
         // Sync a Focus mode across devices (no-op unless enabled in Settings)
         focusBridge.breakDidEnd()
 
-        shortBreakCount += 1
+        // A skip isn't a break taken: `shortBreakCount` is "Breaks taken" and is
+        // restored from the completed count at launch. The long-break cadence
+        // below still advances either way.
+        if !wasSkipped {
+            shortBreakCount += 1
+        }
         secondsSinceLastBreak = 0
         if isLong || currentBreakIsDowngraded {
             breaksSinceLongBreak = 0
@@ -397,8 +402,12 @@ class BreakManager: ObservableObject {
             stats.recordFocusCycleCompleted()
         }
 
-        // Stats
-        stats.recordBreakCompleted(isLong: isLong)
+        // Stats — skipCurrentBreak() already recorded the skip; recording a
+        // completion too would count one break twice and skew the
+        // completed / (completed + skipped) rate.
+        if !wasSkipped {
+            stats.recordBreakCompleted(isLong: isLong)
+        }
         recordMovementVerificationIfNeeded(wasSkipped: wasSkipped)
         isMovementBreak = false
 
