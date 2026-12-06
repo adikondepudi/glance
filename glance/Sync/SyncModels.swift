@@ -14,6 +14,41 @@ import SystemConfiguration
 // - Nothing on the wire is used as a wall-clock time. Countdowns are
 //   durations; the one timestamp, a break's `startedAt`, is only a
 //   tiebreak (see SyncBreakStart).
+//
+// Wire format (protocol v1, with pairing):
+//
+//   frame    = uint32 big-endian length ‖ UTF-8 JSON envelope
+//   envelope = {"v": 1, "sender": "<DeviceID>", "payload": <message>}
+//   message  = {"type": "<name>", "<name>": {...body}}     bodyless: {"type": "<name>"}
+//
+// In the clear, only these:
+//   hello    {name, appVersion, protocolVersion, minProtocolVersion, capabilities,
+//             nonce: base64 of 32 random bytes, fresh for every connection,
+//             keyID: hex of the first 8 bytes of HMAC-SHA256(pairingKey, "glance-sync v1 key id"),
+//                    sent only to a Mac the sender holds a pairing key for}
+//   pairing  {step: "request" | "response" | "reveal" | "confirm" | "cancel", ...}
+//            (see SyncPairing.swift)
+//   goodbye  to Macs that aren't paired
+//
+// Everything else goes only to paired Macs, sealed:
+//   sealed   {counter: UInt64, box: base64(ChaChaPoly ciphertext ‖ 16-byte tag)}
+//     key       per direction, per connection (SyncCrypto.sessionKeys):
+//               HKDF-SHA256(pairingKey, salt: nonce of lower DeviceID ‖ nonce of higher,
+//                           info: "glance-sync v1 session <sender>><receiver>")
+//     nonce     4 zero bytes ‖ counter, big-endian; counter is 1, 2, 3, … per direction
+//     aad       "glance-sync v1 sealed|<v>|<sender>"
+//     plaintext JSON of an inner message: hello (first, proves the key), heartbeat,
+//               event (break mirroring, SyncBreakMirror.swift), goodbye, unpair,
+//               or newer types (ignored when unknown)
+//   Both sides send a sealed hello as soon as they have the other's nonce;
+//   the first sealed frame that opens marks the channel authenticated. After
+//   that, a frame that fails to open, a counter at or below the last one
+//   accepted, or any cleartext message drops the connection.
+//
+// M1 builds see "pairing" and "sealed" as unknown types and ignore them: an
+// M1 Mac lists an M2 Mac as connected with no countdown, and an M2 Mac lists
+// an M1 Mac as needing an update. The envelope's `auth` field stays reserved
+// and is never sent.
 
 // MARK: - Protocol version
 
@@ -149,8 +184,8 @@ struct SyncEnvelope: Equatable {
     let v: Int
     let sender: DeviceID
     let payload: SyncMessage
-    /// Reserved for pairing (M2). Always nil in this version and never sent;
-    /// decoded leniently so a later build can reshape it freely.
+    /// Reserved; never sent. Authentication travels in `SyncMessage.sealed`
+    /// instead. Decoded leniently so a later build can reshape it freely.
     var auth: SyncEnvelopeAuth?
 
     init(v: Int = SyncProtocol.version, sender: DeviceID, payload: SyncMessage, auth: SyncEnvelopeAuth? = nil) {
@@ -181,9 +216,8 @@ extension SyncEnvelope: Codable {
     }
 }
 
-/// Room for envelope authentication once Macs are paired (M2): which pairing
-/// key signed the envelope, a per-connection counter against replays, and the
-/// MAC itself. Unused in M1.
+/// Reserved room in the envelope. Unused: paired Macs authenticate with
+/// sealed payloads (see the wire format at the top of this file).
 struct SyncEnvelopeAuth: Codable, Equatable {
     var keyID: String
     var counter: UInt64
@@ -202,9 +236,15 @@ enum SyncMessage: Equatable {
     case heartbeat(SyncHeartbeat)
     /// Sync turned off or app quitting: drop me now instead of timing out.
     case goodbye
-    /// A discrete transition, e.g. a break starting. Only sent to peers
-    /// whose hello lists the matching capability.
+    /// Sealed only. A discrete transition, e.g. a break starting. Only sent
+    /// to trusted peers whose hello lists the matching capability.
     case event(SyncEvent)
+    /// One step of pairing, in the clear (SyncPairing.swift).
+    case pairing(SyncPairingMessage)
+    /// An inner message for a paired Mac, encrypted and authenticated.
+    case sealed(SyncSealedBox)
+    /// Sealed only: the sender forgot this pairing; forget it too.
+    case unpair
     case unknown(type: String)
 
     var type: String {
@@ -213,13 +253,16 @@ enum SyncMessage: Equatable {
         case .heartbeat: return "heartbeat"
         case .goodbye: return "goodbye"
         case .event: return "event"
+        case .pairing: return "pairing"
+        case .sealed: return "sealed"
+        case .unpair: return "unpair"
         case .unknown(let type): return type
         }
     }
 }
 
 extension SyncMessage: Codable {
-    private enum CodingKeys: String, CodingKey { case type, hello, heartbeat, event }
+    private enum CodingKeys: String, CodingKey { case type, hello, heartbeat, event, pairing, sealed }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -236,6 +279,9 @@ extension SyncMessage: Codable {
             } else {
                 self = .unknown(type: type)
             }
+        case "pairing": self = .pairing(try container.decode(SyncPairingMessage.self, forKey: .pairing))
+        case "sealed": self = .sealed(try container.decode(SyncSealedBox.self, forKey: .sealed))
+        case "unpair": self = .unpair
         default: self = .unknown(type: type)
         }
     }
@@ -247,7 +293,9 @@ extension SyncMessage: Codable {
         case .hello(let hello): try container.encode(hello, forKey: .hello)
         case .heartbeat(let heartbeat): try container.encode(heartbeat, forKey: .heartbeat)
         case .event(let event): try container.encode(event, forKey: .event)
-        case .goodbye, .unknown: break
+        case .pairing(let step): try container.encode(step, forKey: .pairing)
+        case .sealed(let box): try container.encode(box, forKey: .sealed)
+        case .goodbye, .unpair, .unknown: break
         }
     }
 }
@@ -261,8 +309,14 @@ struct SyncHello: Codable, Equatable {
     var minProtocolVersion: Int
     /// Optional features the sender supports, so later features can be
     /// negotiated per peer without a protocol bump. M1 sends ["presence"];
-    /// builds that mirror breaks add "breakMirror".
+    /// builds that can pair add "pairing", builds that mirror breaks add
+    /// "breakMirror".
     var capabilities: [String]
+    /// Base64 of this connection's 32-byte session nonce. Absent from M1 builds.
+    var nonce: String? = nil
+    /// `SyncCrypto.keyID` of the pairing key the sender holds for the
+    /// receiver; absent when it holds none.
+    var keyID: String? = nil
 }
 
 struct SyncHeartbeat: Codable, Equatable {

@@ -58,6 +58,7 @@ struct SettingsView: View {
                 .navigationTitle(pane.title)
         }
         .frame(width: 820, height: 540)
+        .syncPairingSheet()
         .environmentObject(settings)
     }
 

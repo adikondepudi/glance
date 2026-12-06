@@ -26,8 +26,19 @@ struct SyncTab: View {
                         .foregroundStyle(.secondary)
                 }
 
-                Section("Nearby Macs") {
-                    if sync.peers.isEmpty {
+                Section("Paired Macs") {
+                    if sync.pairedPeers.isEmpty {
+                        Text("No paired Macs yet. Pair one below to see its countdown here.")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(sync.pairedPeers) { peer in
+                            pairedRow(peer)
+                        }
+                    }
+                }
+
+                Section("Nearby, Not Paired") {
+                    if sync.nearbyPeers.isEmpty {
                         HStack(spacing: 8) {
                             ProgressView()
                                 .controlSize(.small)
@@ -38,14 +49,14 @@ struct SyncTab: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     } else {
-                        ForEach(sync.peers) { peer in
-                            peerRow(peer)
+                        ForEach(sync.nearbyPeers) { peer in
+                            nearbyRow(peer)
                         }
                     }
                 }
 
                 Section {
-                    Text("Any Mac on this network running glance with sync on can see this Mac's name and countdown, and share breaks with it — nothing else.")
+                    Text("Only Macs you pair can see this Mac's countdown or share breaks with it, and everything paired Macs send each other is encrypted. Other Macs on this network running glance with sync on see this Mac's name, nothing else.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -54,34 +65,69 @@ struct SyncTab: View {
         .formStyle(.grouped)
     }
 
-    private func peerRow(_ peer: SyncPeer) -> some View {
+    private func pairedRow(_ peer: SyncPeer) -> some View {
         HStack(spacing: 8) {
-            Circle()
-                .fill(statusColor(peer.status))
-                .frame(width: 8, height: 8)
+            statusDot(peer.status)
             Text(peer.name)
             Spacer()
-            Text(statusText(peer))
+            Text(pairedStatusText(peer))
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
+            if peer.status == .needsPairing {
+                Button("Pair Again") { sync.pair(with: peer.id) }
+                    .disabled(!sync.canPair(with: peer.id))
+            }
+            Button("Unpair") { sync.unpair(peer.id) }
         }
+    }
+
+    private func nearbyRow(_ peer: SyncPeer) -> some View {
+        HStack(spacing: 8) {
+            statusDot(peer.status)
+            Text(peer.name)
+            Spacer()
+            if peer.status == .online {
+                Button("Pair…") { sync.pair(with: peer.id) }
+                    .disabled(!sync.canPair(with: peer.id))
+            } else {
+                Text(nearbyStatusText(peer.status))
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func statusDot(_ status: SyncPeer.Status) -> some View {
+        Circle()
+            .fill(statusColor(status))
+            .frame(width: 8, height: 8)
     }
 
     private func statusColor(_ status: SyncPeer.Status) -> Color {
         switch status {
         case .online: return .green
-        case .connecting: return .gray
-        case .unreachable: return .orange
+        case .connecting, .offline: return .gray
+        case .unreachable, .needsPairing: return .orange
         case .needsUpdate: return .red
         }
     }
 
-    private func statusText(_ peer: SyncPeer) -> String {
+    private func pairedStatusText(_ peer: SyncPeer) -> String {
         switch peer.status {
         case .online: return peer.countdown?.displayText ?? "Connected"
         case .connecting: return "Connecting…"
         case .unreachable: return "Unreachable"
         case .needsUpdate: return "Needs a glance update"
+        case .needsPairing: return "Not paired on that Mac"
+        case .offline: return "Not nearby"
+        }
+    }
+
+    private func nearbyStatusText(_ status: SyncPeer.Status) -> String {
+        switch status {
+        case .connecting: return "Connecting…"
+        case .unreachable: return "Unreachable"
+        case .needsUpdate: return "Needs a glance update"
+        case .online, .needsPairing, .offline: return ""
         }
     }
 }

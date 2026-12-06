@@ -107,6 +107,7 @@ final class SyncBreakMirrorTests: XCTestCase {
     private var showsRemote: [DeviceID: Bool] = [:]
     /// Keeps every coordinator alive for the whole test.
     private var macs: [DeviceID: SyncCoordinator] = [:]
+    private var stores: [DeviceID: SyncTestStores] = [:]
 
     override func setUp() {
         super.setUp()
@@ -116,6 +117,7 @@ final class SyncBreakMirrorTests: XCTestCase {
         clocks = [:]
         showsRemote = [:]
         macs = [:]
+        stores = [:]
     }
 
     override func tearDown() {
@@ -126,10 +128,18 @@ final class SyncBreakMirrorTests: XCTestCase {
         super.tearDown()
     }
 
+    /// By default every test Mac is already paired with the others: break
+    /// events only flow between paired Macs.
     private func makeMac(_ id: DeviceID, mirrors: Bool = true,
-                         versions: ClosedRange<Int> = SyncProtocol.supportedVersions) -> SyncCoordinator {
+                         versions: ClosedRange<Int> = SyncProtocol.supportedVersions,
+                         paired: Bool = true) -> SyncCoordinator {
         let transport = network.makeTransport()
         transports[id] = transport
+        let store = SyncTestStores()
+        if paired {
+            for other in [idA, idB, idC] where other != id { store.seedPairing(local: id, with: other) }
+        }
+        stores[id] = store
         let fake = FakeBreaks()
         breaks[id] = fake
         clocks[id] = Date(timeIntervalSince1970: 1_800_000_000)
@@ -140,6 +150,8 @@ final class SyncBreakMirrorTests: XCTestCase {
             deviceName: "Mac \(id.rawValue.suffix(1))",
             appVersion: "1.2.0",
             countdown: { SyncCountdown(phase: .working, secondsRemaining: 600) },
+            keyStore: store.keys,
+            pairedPeerStore: store.peers,
             supportedVersions: versions,
             tickAutomatically: false
         )
@@ -163,14 +175,28 @@ final class SyncBreakMirrorTests: XCTestCase {
         return (a, b)
     }
 
+    /// Events `sender` sent `peer`, opened with their shared key. Events
+    /// never travel in the clear.
     private func events(from sender: DeviceID, to peer: DeviceID) -> [SyncEvent] {
-        transports[sender]!.sent.compactMap {
-            guard $0.to == peer, case .event(let event) = $0.envelope.payload else { return nil }
-            return event
-        }
+        let cleartext = transports[sender]!.sent.filter { $0.to == peer && $0.envelope.payload.type == "event" }
+        XCTAssertTrue(cleartext.isEmpty, "break events are only ever sent sealed")
+        return transports[sender]!.openedMessages(to: transports[peer]!, key: SyncTestStores.sharedKey(sender, peer))
+            .compactMap {
+                guard case .event(let event) = $0 else { return nil }
+                return event
+            }
     }
 
+    /// Re-sends an event over the authenticated channel, as a duplicate or
+    /// a late delivery from a trusted Mac would arrive.
     private func resend(_ event: SyncEvent, from sender: DeviceID, to peer: DeviceID) {
+        XCTAssertTrue(macs[sender]!.sendSecurely(.event(event), to: peer))
+        network.pump()
+    }
+
+    /// Writes an event in the clear straight onto the connection, the way
+    /// another device on the network would try to.
+    private func inject(_ event: SyncEvent, from sender: DeviceID, to peer: DeviceID) {
         transports[sender]!.send(SyncEnvelope(sender: sender, payload: .event(event)), to: peer)
         network.pump()
     }
@@ -406,11 +432,12 @@ final class SyncBreakMirrorTests: XCTestCase {
         a.start()
         b.start()
         network.pump()
-        XCTAssertEqual(a.peers.first?.status, .needsUpdate)
+        XCTAssertEqual(a.peers.first { $0.id == idB }?.status, .needsUpdate)
 
         let start = SyncBreakStart(breakID: UUID(), isLong: false, duration: 20, remaining: 20,
                                    message: "", startedAt: 0, origin: idB)
-        resend(.breakStarted(start), from: idB, to: idA)
+        XCTAssertFalse(b.sendSecurely(.event(.breakStarted(start)), to: idA), "no authenticated channel")
+        inject(.breakStarted(start), from: idB, to: idA)
         XCTAssertTrue(breaks[idA]!.applied.isEmpty)
         XCTAssertNil(breaks[idA]!.running)
 
@@ -502,7 +529,54 @@ final class SyncBreakMirrorTests: XCTestCase {
             }
             return nil
         }
-        XCTAssertEqual(capabilities(from: idA), ["presence", "breakMirror"])
-        XCTAssertEqual(capabilities(from: idB), ["presence"])
+        XCTAssertEqual(capabilities(from: idA), ["presence", "pairing", "breakMirror"])
+        XCTAssertEqual(capabilities(from: idB), ["presence", "pairing"])
+    }
+
+    // MARK: - Pairing gates break events
+
+    func testUnpairedMacsCantStartOrEndBreaks() {
+        let a = makeMac(idA, paired: false)
+        let b = makeMac(idB, paired: false)
+        a.start()
+        b.start()
+        network.pump()
+        XCTAssertEqual(a.nearbyPeers.map(\.id), [idB], "connected, compatible, mirroring, but not paired")
+        XCTAssertFalse(a.isTrusted(idB))
+
+        // Another Mac's break can't start here.
+        let start = SyncBreakStart(breakID: UUID(), isLong: false, duration: 20, remaining: 20,
+                                   message: "", startedAt: 0, origin: idB)
+        XCTAssertFalse(b.sendSecurely(.event(.breakStarted(start)), to: idA))
+        inject(.breakStarted(start), from: idB, to: idA)
+        XCTAssertTrue(breaks[idA]!.applied.isEmpty)
+        XCTAssertNil(breaks[idA]!.running)
+        breaks[idB]!.startLocalBreak()
+        network.pump()
+        XCTAssertNil(breaks[idA]!.running, "B's own break doesn't reach A either")
+
+        // Nor can this Mac's break be ended from there.
+        let id = breaks[idA]!.startLocalBreak()
+        network.pump()
+        inject(.breakEnded(SyncBreakEnd(breakID: id, ending: .skipped)), from: idB, to: idA)
+        XCTAssertEqual(breaks[idA]!.running?.id, id)
+        XCTAssertTrue(breaks[idA]!.outcomes.isEmpty)
+        XCTAssertTrue(breaks[idB]!.applied.isEmpty, "and B never heard of it")
+        XCTAssertEqual(transports[idA]!.sent.filter { $0.to == idB }.map(\.envelope.payload.type), ["hello"],
+                       "nothing but hello goes to an unpaired Mac")
+    }
+
+    func testCleartextEventsOnAPairedConnectionAreRejected() {
+        let (a, _) = connectedPair()
+        let id = breaks[idA]!.startLocalBreak()
+        network.pump()
+        XCTAssertEqual(breaks[idB]!.running?.id, id)
+
+        // A forged "skipped" in the clear, as if from B: dropped, and the
+        // connection with it.
+        inject(.breakEnded(SyncBreakEnd(breakID: id, ending: .skipped)), from: idB, to: idA)
+        XCTAssertEqual(breaks[idA]!.running?.id, id)
+        XCTAssertTrue(breaks[idA]!.outcomes.isEmpty)
+        XCTAssertFalse(a.isTrusted(idB))
     }
 }

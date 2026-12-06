@@ -37,6 +37,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var overlayMismatchTicks = 0
     private var screenChangeDebounceTimer: Timer?
     private var syncSettingsObserver: AnyCancellable?
+    private var syncPairingObserver: AnyCancellable?
 
     /// Sync with the user's other Macs. Created on first use; stays idle (no
     /// network activity) until the user turns sync on.
@@ -85,7 +86,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 SyncCountdown(state: breaks.state,
                               secondsUntilBreak: breaks.secondsUntilBreak,
                               breakSecondsRemaining: breaks.currentBreakDuration - breaks.secondsIntoBreak)
-            }
+            },
+            keyStore: KeychainSyncKeyStore(),
+            pairedPeerStore: UserDefaultsPairedPeerStore()
         )
         coordinator.mirrorBreaks(breaks, showsRemoteBreaks: { [settings] in settings.syncShowRemoteBreaks })
         return coordinator
@@ -100,6 +103,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 DispatchQueue.main.async {
                     self?.applySyncSettings()
                 }
+            }
+        // Another Mac asked to pair: bring up Settings, where the request
+        // waits for Pair or Ignore. One prompt per request.
+        syncPairingObserver = sync.$pairing
+            .map { $0?.phase == .incomingRequest ? $0?.peer : nil }
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] peer in
+                if peer != nil { self?.showSettingsWindow() }
             }
     }
 
