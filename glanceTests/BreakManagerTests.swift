@@ -39,7 +39,7 @@ final class BreakManagerTests: XCTestCase {
         "playSoundLongBreakStart", "playSoundLongBreakEnd",
         "officeHours", "scheduledBreaks", "automations",
         "hasCompletedOnboarding", "customMessages", "movementMessages",
-        "idleDetectionEnabled", "idleThresholdSeconds",
+        "idleDetectionEnabled", "idleThresholdSeconds", "reminderVisibleDuration",
         "focusSyncEnabled", "focusSyncStartShortcut", "focusSyncEndShortcut",
         "resetWellnessAfterBreak", "blinkReminderEnabled", "blinkReminderInterval",
         "postureReminderEnabled", "postureReminderInterval", "customReminders",
@@ -1136,5 +1136,29 @@ final class BreakManagerTests: XCTestCase {
         bm.skipCurrentBreak()
         XCTAssertEqual(bm.state, .working)
         XCTAssertEqual(bm.breaksSkippedCount, 1)
+    }
+
+    /// Each heads-up arms a one-shot auto-dismiss. When the heads-up comes back
+    /// before the earlier one's timer has fired (here: postponed by a minute
+    /// with a 30s lead time and a 60s visible time), that stale timer must not
+    /// survive to close the new heads-up early.
+    func testReappearingReminderIsNotClosedByTheEarlierOnesTimer() {
+        settings.shortBreakInterval = 10 // 600s
+        settings.showPreBreakReminder = true
+        settings.preBreakReminderSeconds = 30
+        settings.reminderVisibleDuration = 60
+        bm.resetForTesting()
+
+        for _ in 0..<570 { bm.tick() }
+        XCTAssertEqual(bm.state, .reminding)
+        let firstDismiss = bm.reminderDismissTimerForTesting
+        XCTAssertNotNil(firstDismiss)
+
+        bm.postponeBreak(seconds: 60)
+        for _ in 0..<30 { bm.tick() }
+        XCTAssertEqual(bm.state, .reminding, "the heads-up comes back 30s before the postponed break")
+        XCTAssertNotIdentical(bm.reminderDismissTimerForTesting, firstDismiss)
+        XCTAssertEqual(firstDismiss?.isValid, false, "the first heads-up's auto-dismiss must not outlive it")
+        XCTAssertEqual(bm.reminderDismissTimerForTesting?.isValid, true)
     }
 }

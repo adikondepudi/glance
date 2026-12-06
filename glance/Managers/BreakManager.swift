@@ -256,12 +256,11 @@ class BreakManager: ObservableObject {
         currentMessage = randomMessage()
         NotificationCenter.default.post(name: .showBreakReminder, object: nil)
 
-        // Under unit tests, skip scheduling the auto-dismiss — tests assert the
-        // .reminding transition synchronously and don't want a real-time timer
-        // flipping state back to .working mid-suite.
-        guard !Self.disableAutomaticTimersForTesting else { return }
-
-        reminderDismissTimer = Timer.scheduledTimer(withTimeInterval: TimeInterval(settings.reminderVisibleDuration), repeats: false) { [weak self] _ in
+        // A heads-up can come back before the previous one's auto-dismiss has
+        // fired (postpone, pause, Smart Pause, a timing change); that stale
+        // timer would close the new heads-up early.
+        reminderDismissTimer?.invalidate()
+        let timer = Timer(timeInterval: TimeInterval(settings.reminderVisibleDuration), repeats: false) { [weak self] _ in
             Task { @MainActor in
                 if self?.state == .reminding {
                     NotificationCenter.default.post(name: .dismissBreakReminder, object: nil)
@@ -269,6 +268,13 @@ class BreakManager: ObservableObject {
                 }
             }
         }
+        // Under unit tests the auto-dismiss is created but never scheduled —
+        // tests assert the .reminding transition synchronously and don't want
+        // a real-time timer flipping state back to .working mid-suite.
+        if !Self.disableAutomaticTimersForTesting {
+            RunLoop.main.add(timer, forMode: .default)
+        }
+        reminderDismissTimer = timer
     }
 
     // MARK: - Break Sequence
@@ -1219,6 +1225,10 @@ class BreakManager: ObservableObject {
         guard case .onBreak(let isLong) = state else { return }
         breakTimerTick(isLong: isLong)
     }
+
+    /// The pending pre-break reminder auto-dismiss (created but never
+    /// scheduled under tests).
+    var reminderDismissTimerForTesting: Timer? { reminderDismissTimer }
 
     /// Runs one pass of the idle monitor — the same check the real 5-second
     /// idle timer makes. Pair with `IdleDetector.idleTimeOverrideForTesting`.
