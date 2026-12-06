@@ -2,8 +2,9 @@ import Network
 import XCTest
 @testable import glance
 
-/// The transport's restart decisions and its interface filter, as pure
-/// logic plus the coordinator over the in-memory network. No sockets, no sleeps: time is passed in.
+/// The transport's restart decisions, its interface filter and its Local
+/// Network status, as pure logic plus the coordinator over the in-memory
+/// network. No sockets, no sleeps: time is passed in.
 @MainActor
 final class SyncTransportRobustnessTests: XCTestCase {
     private let idA = DeviceID("00000000-0000-0000-0000-00000000000a")!  // lower: dials
@@ -122,6 +123,56 @@ final class SyncTransportRobustnessTests: XCTestCase {
         for name in ["utun0", "utun3", "ipsec0", "ppp0", "gif0", "stf0"] {
             XCTAssertTrue(BonjourSyncTransport.isTunnel(name), name)
         }
+    }
+
+    // MARK: - Local Network status
+
+    func testPolicyDeniedMapsToLocalNetworkDenied() {
+        let denied = NWError.dns(BonjourSyncTransport.policyDeniedError)
+        XCTAssertEqual(BonjourSyncTransport.networkStatus(for: .waiting(denied)), .localNetworkDenied)
+        XCTAssertEqual(BonjourSyncTransport.networkStatus(for: .failed(denied)), .localNetworkDenied)
+        XCTAssertEqual(BonjourSyncTransport.networkStatus(for: .ready), .ok)
+    }
+
+    func testOtherBrowserStatesSayNothingAboutAccess() {
+        XCTAssertNil(BonjourSyncTransport.networkStatus(for: .setup))
+        XCTAssertNil(BonjourSyncTransport.networkStatus(for: .cancelled))
+        XCTAssertNil(BonjourSyncTransport.networkStatus(for: .waiting(.dns(-65537))))
+        XCTAssertNil(BonjourSyncTransport.networkStatus(for: .failed(.posix(.ENETDOWN))))
+        XCTAssertNil(BonjourSyncTransport.networkStatus(for: .waiting(.posix(.ENETUNREACH))))
+    }
+
+    func testCoordinatorSurfacesDeniedAccessUntilBrowsingWorks() {
+        let network = InMemorySyncNetwork()
+        let transport = network.makeTransport()
+        let a = makeCoordinator(idA, transport: transport)
+        a.start()
+        network.pump()
+        XCTAssertEqual(a.networkStatus, .ok)
+
+        transport.reportNetworkStatus(.localNetworkDenied)
+        network.pump()
+        XCTAssertEqual(a.networkStatus, .localNetworkDenied)
+
+        transport.reportNetworkStatus(.ok)
+        network.pump()
+        XCTAssertEqual(a.networkStatus, .ok)
+    }
+
+    func testTurningSyncOffClearsDeniedAccess() {
+        let network = InMemorySyncNetwork()
+        let transport = network.makeTransport()
+        let a = makeCoordinator(idA, transport: transport)
+        a.start()
+        transport.reportNetworkStatus(.localNetworkDenied)
+        network.pump()
+        XCTAssertEqual(a.networkStatus, .localNetworkDenied)
+
+        a.stop()
+        XCTAssertEqual(a.networkStatus, .ok)
+        transport.reportNetworkStatus(.localNetworkDenied)
+        network.pump()
+        XCTAssertEqual(a.networkStatus, .ok, "reports after sync is off are ignored")
     }
 
     // MARK: - Restart

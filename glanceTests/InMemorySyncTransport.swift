@@ -257,6 +257,13 @@ final class InMemorySyncTransport: SyncTransport {
         network.rediscover(for: self)
     }
 
+    /// Reports a network status the way the Bonjour browser does.
+    func reportNetworkStatus(_ status: SyncNetworkStatus) {
+        network.enqueue {
+            MainActor.assumeIsolated { self.onEvent?(.networkStatus(status)) }
+        }
+    }
+
     /// Dials `peer` regardless of the dial rule, to provoke a duplicate.
     func forceDial(_ peer: DeviceID) {
         network.dial(from: self, to: peer)

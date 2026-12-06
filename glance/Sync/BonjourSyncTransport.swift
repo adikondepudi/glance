@@ -19,6 +19,9 @@ import os.log
 final class BonjourSyncTransport: SyncTransport, @unchecked Sendable {
     static let serviceType = "_glance-sync._tcp"
     private static let connectTimeoutSeconds = 5
+    /// kDNSServiceErr_PolicyDenied: macOS refused local network access
+    /// (Apple TN3179).
+    static let policyDeniedError: Int32 = -65570
     /// Interface name prefixes of VPN and other tunnels (`utun3`, `ipsec0`,
     /// `ppp0`, `gif0`, `stf0`).
     static let tunnelInterfacePrefixes = ["utun", "ipsec", "ppp", "gif", "stf"]
@@ -49,6 +52,8 @@ final class BonjourSyncTransport: SyncTransport, @unchecked Sendable {
     private var currentPath: NWPath?
     private var restartPolicy = SyncRestartPolicy()
     private var restartTimer: DispatchWorkItem?
+    /// The network status last reported this session.
+    private var reportedNetworkStatus: SyncNetworkStatus?
     private let logger = Logger(subsystem: "com.glance.app", category: "Sync")
 
     init() {
@@ -157,6 +162,7 @@ final class BonjourSyncTransport: SyncTransport, @unchecked Sendable {
     private func startOnQueue(_ advertisement: SyncAdvertisement, session: Int) {
         tearDown()
         self.session = session
+        reportedNetworkStatus = nil
         core.start(advertising: advertisement)
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { [weak self] path in
@@ -292,6 +298,13 @@ final class BonjourSyncTransport: SyncTransport, @unchecked Sendable {
     }
 
     private func browserStateChanged(_ state: NWBrowser.State) {
+        if let status = Self.networkStatus(for: state), status != reportedNetworkStatus {
+            reportedNetworkStatus = status
+            if status == .localNetworkDenied {
+                logger.error("Local network access is denied; sync can't find other Macs")
+            }
+            report(.networkStatus(status))
+        }
         if case .failed(let error) = state {
             logger.error("Sync browser failed: \(error.localizedDescription, privacy: .public)")
             componentFailed()
@@ -459,6 +472,22 @@ extension BonjourSyncTransport {
     /// Thunderbolt Bridge `bridge0`). Sync never listens or dials on one.
     static func isTunnel(_ interfaceName: String) -> Bool {
         tunnelInterfacePrefixes.contains { interfaceName.hasPrefix($0) }
+    }
+
+    /// What a browser state says about local network access, or nil if it
+    /// says nothing. On macOS 15 and later, a browser that isn't allowed on
+    /// the local network waits (or fails) with kDNSServiceErr_PolicyDenied;
+    /// once it's ready, browsing works.
+    static func networkStatus(for state: NWBrowser.State) -> SyncNetworkStatus? {
+        switch state {
+        case .ready:
+            return .ok
+        case .waiting(let error), .failed(let error):
+            if case .dns(let code) = error, code == policyDeniedError { return .localNetworkDenied }
+            return nil
+        default:
+            return nil
+        }
     }
 }
 

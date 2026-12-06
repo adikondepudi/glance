@@ -81,6 +81,9 @@ final class SyncCoordinator: ObservableObject {
     @Published private(set) var peers: [SyncPeer] = []
     /// The pairing in progress or just finished; nil when there's none.
     @Published private(set) var pairing: SyncPairingState?
+    /// Whether this Mac can look for others on the local network, as the
+    /// transport last reported. `.ok` while sync is off.
+    @Published private(set) var networkStatus: SyncNetworkStatus = .ok
 
     /// Paired Macs that are connected and authenticated: the ones with a countdown.
     var onlinePeers: [SyncPeer] { peers.filter { $0.isPaired && $0.status == .online } }
@@ -261,6 +264,7 @@ final class SyncCoordinator: ObservableObject {
         transport.stop()
         transport.onEvent = nil
         records.removeAll()
+        networkStatus = .ok
         isRunning = false
         publishPeers()
     }
@@ -411,6 +415,10 @@ final class SyncCoordinator: ObservableObject {
 
         case .received(let envelope):
             receive(envelope)
+
+        case .networkStatus(let status):
+            if networkStatus != status { networkStatus = status }
+            return
         }
         publishPeers()
     }
