@@ -307,8 +307,9 @@ class AppSettings: ObservableObject {
     @AppStorage("showMenuBarIcon") var showMenuBarIcon: Bool = true
     @AppStorage("hasCompletedOnboarding") var hasCompletedOnboarding: Bool = false
     /// Download updates in the background and install them at a quiet moment
-    /// (only copies signed with a Developer ID, in a writable folder).
-    @AppStorage("installUpdatesAutomatically") var installUpdatesAutomatically: Bool = true
+    /// or at quit (only copies signed with a Developer ID, in a writable
+    /// folder). Off by default: Glance shows the update and Update installs it.
+    @AppStorage("installUpdatesAutomatically") var installUpdatesAutomatically: Bool = false
     // askOnIdleReturn removed — idle always silently resets timer
 
     // MARK: Menu Bar Icon
