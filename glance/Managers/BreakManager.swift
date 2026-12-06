@@ -680,8 +680,17 @@ class BreakManager: ObservableObject {
     /// the break-end automations and Focus signal to pair with the start ones
     /// that already ran. Otherwise the break Focus stays on across every
     /// synced device until some later break ends. No end sound — this isn't
-    /// "break over, back to work" — and no completed/skipped stats.
+    /// "break over, back to work".
+    ///
+    /// A break paused before its countdown ended wasn't taken, so it's logged
+    /// as skipped: every logged break start then has exactly one outcome (the
+    /// activity chart otherwise shows "on break" until a later break ends).
+    /// Stats only — the skip streak, cadence and Breaks taken are left alone.
+    /// A finished break waiting for Back to work already logged its completion.
     private func abandonBreakForPause(isLong: Bool) {
+        if !isAwaitingBackToWork {
+            stats.recordBreakSkipped()
+        }
         automation.runAutomations(for: isLong ? .longBreakEnd : .breakEnd)
         focusBridge.breakDidEnd()
         isMovementBreak = false

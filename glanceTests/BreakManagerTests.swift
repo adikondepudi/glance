@@ -1226,4 +1226,34 @@ final class BreakManagerTests: XCTestCase {
         XCTAssertEqual(bm.state, .working)
         XCTAssertEqual(loggedEvents(since: mark, idleTypes), [.idleStarted, .idleEnded])
     }
+
+    /// A break paused before its countdown ends wasn't taken, so it's logged
+    /// as skipped: every logged break start gets exactly one outcome. Without
+    /// one, the activity chart kept showing "on break" until a later break
+    /// ended. Stats only — the skip streak, cadence and Breaks taken stay as
+    /// they were. A finished break waiting for Back to work already logged
+    /// its completion, so pausing it adds nothing.
+    func testBreakPausedMidwayIsLoggedAsSkipped() {
+        settings.shortBreakDuration = 20
+        bm.resetForTesting()
+        let breakTypes: Set<StatsEventType> = [.breakStarted, .breakCompleted, .breakSkipped]
+
+        var mark = statsMark
+        bm.startBreak(isLong: false)
+        for _ in 0..<5 { bm.breakTick() }
+        bm.pauseByUser()
+        XCTAssertEqual(loggedEvents(since: mark, breakTypes), [.breakStarted, .breakSkipped])
+        XCTAssertEqual(bm.breaksSkippedCount, 0, "the consecutive-skip nudge isn't for pauses")
+        XCTAssertEqual(bm.breaksSinceLongBreak, 0)
+        XCTAssertEqual(bm.shortBreakCount, 0)
+
+        settings.keepBreakUntilEnded = true
+        bm.resumeByUser()
+        mark = statsMark
+        bm.startBreak(isLong: false)
+        for _ in 0..<20 { bm.breakTick() }
+        XCTAssertTrue(bm.isAwaitingBackToWork)
+        bm.pauseByUser()
+        XCTAssertEqual(loggedEvents(since: mark, breakTypes), [.breakStarted, .breakCompleted])
+    }
 }
