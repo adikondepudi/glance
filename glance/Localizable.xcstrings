@@ -5909,6 +5909,47 @@
         }
       }
     },
+    "Click to compare codes in glance, or ignore this if you didn't start pairing on that Mac." : {
+      "comment" : "Notification body for an incoming request to pair with another Mac",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Klicke, um die Codes in glance zu vergleichen, oder ignoriere dies, wenn du das Koppeln nicht auf dem anderen Mac gestartet hast."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Haz clic para comparar los códigos en glance, o ignora esto si no iniciaste la vinculación en ese Mac."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cliquez pour comparer les codes dans glance, ou ignorez ceci si vous n'avez pas lancé le jumelage sur l'autre Mac."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クリックしてglanceでコードを照合してください。相手のMacでペアリングを開始していない場合は、この通知を無視してください。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clique para comparar os códigos no glance ou ignore isto se você não iniciou o emparelhamento naquele Mac."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "点按以在 glance 中比对代码；如果你没有在对方 Mac 上发起配对，请忽略此通知。"
+          }
+        }
+      }
+    },
     "Codes Match" : {
       "localizations" : {
         "de" : {
