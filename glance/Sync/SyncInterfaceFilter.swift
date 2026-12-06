@@ -75,7 +75,7 @@ enum SyncInterfaceFilter {
     /// split-tunnel VPN's isn't), so every connection, inbound or outbound,
     /// is checked once it's up:
     /// - `pathInterface`, the interface Network.framework says the
-    ///   connection uses, if it says, can carry sync;
+    ///   connection uses, if it says (`routeInterface`), can carry sync;
     /// - the connection's local address is scoped to, or belongs to,
     ///   interfaces that can all carry sync (`interfaces` is this Mac's
     ///   addresses, from `getifaddrs`);
@@ -93,6 +93,17 @@ enum SyncInterfaceFilter {
         }
         guard !owners.isEmpty, owners.allSatisfy(isLocal) else { return false }
         return isLocalNetwork(remote, onLink: localSubnets(interfaces))
+    }
+
+    /// The interface a ready connection's path says it uses, for
+    /// `isLocalRoute`: the first of `pathInterfaces` (the path's available
+    /// interfaces) for a connection this Mac dialed, nil for one it
+    /// accepted. An accepted connection's path lists the listener's
+    /// interfaces in system order, not the one the connection arrived on
+    /// (a flow on en0 can list a VPN's utun first), so only its local
+    /// address says where it runs.
+    static func routeInterface(pathInterfaces: [String], outbound: Bool) -> String? {
+        outbound ? pathInterfaces.first : nil
     }
 
     // MARK: Discovery

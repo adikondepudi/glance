@@ -156,6 +156,11 @@ final class BonjourSyncTransport: SyncTransport, @unchecked Sendable {
     }
 
     /// The tunnel interfaces on the current path, to keep sync off them.
+    /// The listener keeps the list from when it was built: a VPN that comes
+    /// up later isn't on it. Its parameters can't change, and rebuilding it
+    /// would register the Bonjour service again (and turn connections away
+    /// meanwhile) each time a VPN connects or reconnects, so accepted
+    /// connections rely on `isOnLocalNetwork` instead, which doesn't use it.
     private var tunnelInterfaces: [NWInterface] {
         currentPath?.availableInterfaces.filter { !SyncInterfaceFilter.isLocal($0.name) } ?? []
     }
@@ -479,7 +484,7 @@ final class BonjourSyncTransport: SyncTransport, @unchecked Sendable {
             guard let self, let channel, self.generation == generation else { return }
             switch state {
             case .ready:
-                guard self.isOnLocalNetwork(channel.connection) else {
+                guard self.isOnLocalNetwork(channel.connection, outbound: outbound) else {
                     self.logger.info("Refused a sync connection that isn't on the local network")
                     channel.close()
                     self.connectionEnded(channel)
@@ -524,12 +529,13 @@ final class BonjourSyncTransport: SyncTransport, @unchecked Sendable {
 
     /// Whether a ready connection runs over the local network rather than a
     /// VPN or other tunnel, by its addresses and the interfaces they're on.
-    private func isOnLocalNetwork(_ connection: NWConnection) -> Bool {
+    private func isOnLocalNetwork(_ connection: NWConnection, outbound: Bool) -> Bool {
         let path = connection.currentPath
         return SyncInterfaceFilter.isLocalRoute(
             local: Self.address(of: path?.localEndpoint),
             remote: Self.address(of: path?.remoteEndpoint ?? connection.endpoint),
-            pathInterface: path?.availableInterfaces.first?.name,
+            pathInterface: SyncInterfaceFilter.routeInterface(
+                pathInterfaces: path?.availableInterfaces.map(\.name) ?? [], outbound: outbound),
             interfaces: Self.interfaceAddresses())
     }
 }
