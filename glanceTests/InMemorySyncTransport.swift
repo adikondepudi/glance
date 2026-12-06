@@ -233,7 +233,7 @@ final class InMemorySyncTransport: SyncTransport {
 
     func send(_ envelope: SyncEnvelope, to peer: DeviceID) {
         sent.append((envelope, peer))
-        core.send(envelope, to: peer)
+        core.send(envelope, to: peer, now: network.now)
     }
 
     func disconnect(_ peer: DeviceID) {
