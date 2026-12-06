@@ -32,5 +32,11 @@
     <string>glance needs to run AppleScripts for break automations.</string>
     <key>NSAppleScriptEnabled</key>
     <true/>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_glance-sync._tcp</string>
+    </array>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>glance syncs with your other Macs over your local network. Nothing leaves your network.</string>
 </dict>
 </plist>

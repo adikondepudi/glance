@@ -3,6 +3,7 @@ import SwiftUI
 struct MenuBarView: View {
     @EnvironmentObject var breakManager: BreakManager
     @EnvironmentObject var settings: AppSettings
+    @EnvironmentObject var sync: SyncCoordinator
     @ObservedObject private var updateManager = UpdateManager.shared
     @Environment(\.openSettings) private var openSettings
 
@@ -14,6 +15,10 @@ struct MenuBarView: View {
             }
             timerSection
             Divider()
+            if sync.isRunning && !sync.onlinePeers.isEmpty {
+                otherMacsSection
+                Divider()
+            }
             actionsSection
             Divider()
             footerSection
@@ -172,6 +177,30 @@ struct MenuBarView: View {
         return min(max(progress, 0), 1)
     }
 
+    // MARK: - Other Macs
+
+    private var otherMacsSection: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Other Macs")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+            ForEach(sync.onlinePeers) { peer in
+                HStack {
+                    Text(peer.name)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer()
+                    Text(peer.countdown?.displayText ?? "—")
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+                .font(.caption)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+    }
+
     // MARK: - Actions
 
     private var actionsSection: some View {
@@ -275,4 +304,11 @@ struct MenuBarView: View {
     MenuBarView()
         .environmentObject(BreakManager.shared)
         .environmentObject(AppSettings.shared)
+        .environmentObject(SyncCoordinator(
+            transport: BonjourSyncTransport(),
+            deviceID: { DeviceID(UUID()) },
+            deviceName: "Preview Mac",
+            appVersion: "",
+            countdown: { SyncCountdown(phase: .working, secondsRemaining: 600) }
+        ))
 }
