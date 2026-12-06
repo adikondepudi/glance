@@ -126,16 +126,9 @@ struct ScheduleTab: View {
     }
 
     private func dayName(_ weekday: Int) -> String {
-        switch weekday {
-        case 1: return "Sunday"
-        case 2: return "Monday"
-        case 3: return "Tuesday"
-        case 4: return "Wednesday"
-        case 5: return "Thursday"
-        case 6: return "Friday"
-        case 7: return "Saturday"
-        default: return ""
-        }
+        let symbols = Calendar.current.standaloneWeekdaySymbols
+        guard symbols.indices.contains(weekday - 1) else { return "" }
+        return symbols[weekday - 1]
     }
 
     private func dayStartBinding(_ weekday: Int) -> Binding<Date> {

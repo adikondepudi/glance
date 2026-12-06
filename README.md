@@ -46,6 +46,8 @@ Glance runs as a menu bar app — look for the icon in the top-right of your scr
 
 **Keyboard Shortcuts** — `Cmd+Shift+B` to start a break, `Cmd+Shift+P` to pause/resume.
 
+**Languages** — English, Spanish, French, German, Portuguese (Brazil), Japanese and Simplified Chinese. Glance follows your Mac's language (or pick one per app in System Settings → General → Language & Region).
+
 ## Sync breaks to your other devices (Focus)
 
 There's no public API for an app to turn Focus on or off directly, so Glance bridges through the Shortcuts app instead. Glance sends the signal ("a break just started/ended"); each device decides what to do with it.
@@ -104,6 +106,10 @@ Glance may ask for:
 - **Calendars** — Calendar-aware breaks (only if you turn them on; Glance reads just event times and availability, on your Mac)
 
 The app checks whether your camera is in use to detect meetings, but does not access the camera feed itself.
+
+## Translations
+
+The translations haven't been reviewed by native speakers yet. If something reads awkwardly or is wrong in your language, please open a pull request — edit `glance/Localizable.xcstrings` (or `glance/InfoPlist.xcstrings` for permission prompts) in Xcode's String Catalog editor or as JSON. New languages are welcome too.
 
 ## License
 

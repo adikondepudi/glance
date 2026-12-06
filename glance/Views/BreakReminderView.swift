@@ -50,7 +50,20 @@ struct BreakReminderView: View {
     }
 
     static func durationText(_ seconds: Int) -> String {
-        seconds >= 60 && seconds % 60 == 0 ? "\(seconds / 60)-min" : "\(seconds)-sec"
+        seconds >= 60 && seconds % 60 == 0
+            ? String(localized: "\(seconds / 60)-min", comment: "Compact duration used as an adjective, as in 'a quick 5-min break'")
+            : String(localized: "\(seconds)-sec", comment: "Compact duration used as an adjective, as in 'a quick 30-sec break'")
+    }
+
+    private var headline: LocalizedStringKey {
+        breakManager.nextBreakIsLong
+            ? "Long break in \(breakManager.formattedTimeUntilBreak)"
+            : "Break in \(breakManager.formattedTimeUntilBreak)"
+    }
+
+    private var spokenHeadline: LocalizedStringKey {
+        let spoken = Accessibility.spokenDuration(breakManager.secondsUntilBreak)
+        return breakManager.nextBreakIsLong ? "Long break in \(spoken)" : "Break in \(spoken)"
     }
 
     private var mainRow: some View {
@@ -61,9 +74,9 @@ struct BreakReminderView: View {
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("\(breakManager.nextBreakIsLong ? "Long break" : "Break") in \(breakManager.formattedTimeUntilBreak)")
+                Text(headline)
                     .font(.headline)
-                    .accessibilityLabel("\(breakManager.nextBreakIsLong ? "Long break" : "Break") in \(Accessibility.spokenDuration(breakManager.secondsUntilBreak))")
+                    .accessibilityLabel(spokenHeadline)
                 Text(breakManager.currentMessage)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -81,7 +94,7 @@ struct BreakReminderView: View {
                             .font(.caption)
                             .foregroundStyle(.orange)
                     } else {
-                        Text("\(breakManager.breaksSkippedCount) break\(breakManager.breaksSkippedCount == 1 ? "" : "s") skipped in a row")
+                        Text("\(breakManager.breaksSkippedCount) breaks skipped in a row")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }

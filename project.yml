@@ -1,6 +1,7 @@
 name: glance
 options:
   bundleIdPrefix: com.glance
+  developmentLanguage: en
   deploymentTarget:
     macOS: "14.0"
   xcodeVersion: "15.0"
@@ -28,6 +29,8 @@ targets:
         COMBINE_HIDPI_IMAGES: YES
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/../Frameworks"
         ENABLE_HARDENED_RUNTIME: YES
+        LOCALIZATION_PREFERS_STRING_CATALOGS: YES
+        SWIFT_EMIT_LOC_STRINGS: YES
 
   glanceTests:
     type: bundle.unit-test
@@ -57,6 +60,8 @@ schemes:
       config: Debug
     test:
       config: Debug
+      # Some tests assert on English UI strings; run them in English on any Mac.
+      language: en
       targets:
         - glanceTests
     profile:

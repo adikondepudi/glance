@@ -10,7 +10,7 @@ struct StatsTab: View {
             Section {
                 Picker("Time Range", selection: $selectedRange) {
                     ForEach(StatsTimeRange.allCases, id: \.self) { range in
-                        Text(range.rawValue).tag(range)
+                        Text(range.displayName).tag(range)
                     }
                 }
                 .pickerStyle(.segmented)
@@ -59,7 +59,7 @@ struct StatsTab: View {
                     .frame(width: 100, height: 100)
                     .rotationEffect(.degrees(-90))
 
-                Text("\(score)")
+                Text(score, format: .number)
                     .font(.system(size: 32, weight: .medium, design: .rounded))
             }
 
@@ -80,15 +80,15 @@ struct StatsTab: View {
 
     private func metricsGrid(period: PeriodStats) -> some View {
         LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-            metricCell(value: "\(period.totalBreaksCompleted)", label: "Breaks Taken", icon: "checkmark.circle")
+            metricCell(value: period.totalBreaksCompleted.formatted(), label: "Breaks Taken", icon: "checkmark.circle")
             metricCell(value: formatScreenTime(period.totalScreenTimeMinutes), label: "Screen Time", icon: "desktopcomputer")
-            metricCell(value: "\(period.totalFocusCycles)", label: "Focus Cycles", icon: "target")
-            metricCell(value: "\(period.totalBreaksSkipped)", label: "Breaks Skipped", icon: "forward.fill")
+            metricCell(value: period.totalFocusCycles.formatted(), label: "Focus Cycles", icon: "target")
+            metricCell(value: period.totalBreaksSkipped.formatted(), label: "Breaks Skipped", icon: "forward.fill")
         }
         .padding(.vertical, 4)
     }
 
-    private func metricCell(value: String, label: String, icon: String) -> some View {
+    private func metricCell(value: String, label: LocalizedStringKey, icon: String) -> some View {
         VStack(spacing: 4) {
             Image(systemName: icon)
                 .font(.title3)
@@ -117,7 +117,7 @@ struct StatsTab: View {
         }
     }
 
-    private func breakdownRow(label: String, count: Int, color: Color) -> some View {
+    private func breakdownRow(label: LocalizedStringKey, count: Int, color: Color) -> some View {
         HStack {
             Circle()
                 .fill(color)
@@ -125,7 +125,7 @@ struct StatsTab: View {
             Text(label)
                 .font(.callout)
             Spacer()
-            Text("\(count)")
+            Text(count, format: .number)
                 .font(.callout.weight(.medium))
                 .foregroundStyle(.secondary)
         }
@@ -137,8 +137,8 @@ struct StatsTab: View {
         let hours = minutes / 60
         let mins = minutes % 60
         if hours > 0 {
-            return "\(hours)h \(mins)m"
+            return String(localized: "\(hours)h \(mins)m", comment: "Compact duration in hours and minutes")
         }
-        return "\(mins)m"
+        return String(localized: "\(mins)m", comment: "Compact duration in minutes")
     }
 }

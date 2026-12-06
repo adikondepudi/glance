@@ -18,7 +18,7 @@ struct AutomationTab: View {
                     .foregroundStyle(.orange)
 
                 if settings.automations.isEmpty {
-                    LabeledContent("") {
+                    LabeledContent("" as String) {
                         Text("No automations yet")
                             .foregroundStyle(.secondary)
                     }
@@ -26,7 +26,7 @@ struct AutomationTab: View {
 
                 ForEach(settings.automations) { action in
                     HStack {
-                        Toggle("Enable \(action.name.isEmpty ? "Untitled" : action.name)", isOn: Binding(
+                        Toggle("Enable \(action.name.isEmpty ? String(localized: "Untitled", comment: "Name shown for an item the user hasn't named") : action.name)", isOn: Binding(
                             get: { action.enabled },
                             set: { newValue in
                                 var automations = settings.automations
@@ -45,9 +45,9 @@ struct AutomationTab: View {
                         .labelsHidden()
 
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(action.name.isEmpty ? "Untitled" : action.name)
+                            Text(action.name.isEmpty ? String(localized: "Untitled", comment: "Name shown for an item the user hasn't named") : action.name)
                                 .font(.headline)
-                            Text("\(action.trigger.rawValue) · \(action.isAppleScript ? "AppleScript" : "Shell")")
+                            Text(verbatim: "\(action.trigger.displayName) · \(action.isAppleScript ? "AppleScript" : "Shell")")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -61,7 +61,7 @@ struct AutomationTab: View {
                             Image(systemName: "pencil")
                         }
                         .buttonStyle(.borderless)
-                        .accessibilityLabel("Edit \(action.name.isEmpty ? "Untitled" : action.name)")
+                        .accessibilityLabel("Edit \(action.name.isEmpty ? String(localized: "Untitled", comment: "Name shown for an item the user hasn't named") : action.name)")
 
                         Button(role: .destructive) {
                             settings.automations.removeAll { $0.id == action.id }
@@ -70,7 +70,7 @@ struct AutomationTab: View {
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.borderless)
-                        .accessibilityLabel("Delete \(action.name.isEmpty ? "Untitled" : action.name)")
+                        .accessibilityLabel("Delete \(action.name.isEmpty ? String(localized: "Untitled", comment: "Name shown for an item the user hasn't named") : action.name)")
                     }
                 }
 
@@ -85,7 +85,7 @@ struct AutomationTab: View {
                 VStack(alignment: .leading, spacing: 12) {
                     exampleRow(
                         title: "Pause Spotify on break",
-                        trigger: "Break Start",
+                        trigger: .breakStart,
                         type: "AppleScript",
                         code: """
                         if application "Spotify" is running then
@@ -100,7 +100,7 @@ struct AutomationTab: View {
 
                     exampleRow(
                         title: "Enable Do Not Disturb",
-                        trigger: "Break Start",
+                        trigger: .breakStart,
                         type: "Shell",
                         code: "shortcuts run \"Turn On Do Not Disturb\""
                     )
@@ -109,7 +109,7 @@ struct AutomationTab: View {
 
                     exampleRow(
                         title: "Dim display brightness",
-                        trigger: "Break Start",
+                        trigger: .breakStart,
                         type: "Shell",
                         code: "brightness 0.3"
                     )
@@ -142,14 +142,14 @@ struct AutomationTab: View {
         }
     }
 
-    private func exampleRow(title: String, trigger: String, type: String, code: String) -> some View {
+    private func exampleRow(title: LocalizedStringKey, trigger: AutomationAction.AutomationTrigger, type: String, code: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(title)
                     .font(.caption)
                     .fontWeight(.medium)
                 Spacer()
-                Text("\(trigger) · \(type)")
+                Text(verbatim: "\(trigger.displayName) · \(type)")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -176,7 +176,7 @@ struct AutomationEditorSheet: View {
 
                 Picker("Trigger", selection: $action.trigger) {
                     ForEach(AutomationAction.AutomationTrigger.allCases, id: \.self) { trigger in
-                        Text(trigger.rawValue).tag(trigger)
+                        Text(trigger.displayName).tag(trigger)
                     }
                 }
 

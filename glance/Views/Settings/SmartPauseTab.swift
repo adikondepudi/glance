@@ -32,7 +32,7 @@ struct SmartPauseTab: View {
                         set: { settings.videoPlaybackMode = $0 }
                     )) {
                         ForEach(SmartPauseVideoMode.allCases, id: \.self) { mode in
-                            Text(mode.rawValue).tag(mode)
+                            Text(mode.displayName).tag(mode)
                         }
                     }
                 }
@@ -63,7 +63,7 @@ struct SmartPauseTab: View {
 
                         Spacer()
 
-                        Picker("", selection: Binding(
+                        Picker("" as String, selection: Binding(
                             get: { app.mode },
                             set: { newMode in
                                 var apps = settings.deepFocusApps
@@ -74,7 +74,7 @@ struct SmartPauseTab: View {
                             }
                         )) {
                             ForEach(DeepFocusMode.allCases, id: \.self) { mode in
-                                Text(mode.rawValue).tag(mode)
+                                Text(mode.displayName).tag(mode)
                             }
                         }
                         .frame(width: 180)
@@ -216,7 +216,9 @@ struct SmartPauseTab: View {
         let excluded = Set(settings.calendarExcludedIDs)
         let total = calendarManager.calendars.count
         let included = calendarManager.calendars.filter { !excluded.contains($0.id) }.count
-        return included == total ? "All" : "\(included) of \(total)"
+        return included == total
+            ? String(localized: "All", comment: "All calendars are included")
+            : String(localized: "\(included) of \(total)", comment: "Number of calendars included out of the total")
     }
 
     private func calendarIncluded(_ id: String) -> Binding<Bool> {

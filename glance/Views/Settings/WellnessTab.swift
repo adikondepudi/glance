@@ -205,7 +205,7 @@ struct WellnessTab: View {
     }
 
     private func customReminderSubtitle(_ reminder: CustomReminder) -> String {
-        var parts = ["Every \(CustomReminder.intervalDescription(minutes: reminder.intervalMinutes))"]
+        var parts = [String(localized: "Every \(CustomReminder.intervalDescription(minutes: reminder.intervalMinutes))", comment: "How often a custom reminder repeats; argument is a duration like 30 minutes")]
         if let sound = reminder.soundName,
            let name = SoundManager.builtInSounds.first(where: { $0.id == sound })?.name {
             parts.append(name)
@@ -222,7 +222,7 @@ struct WellnessTab: View {
         }
     }
 
-    private func tipRow(icon: String, text: String) -> some View {
+    private func tipRow(icon: String, text: LocalizedStringKey) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: icon)
                 .foregroundStyle(.secondary)
@@ -333,7 +333,7 @@ struct CustomReminderEditorSheet: View {
                 .contentShape(RoundedRectangle(cornerRadius: 6))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(icon.replacingOccurrences(of: ".fill", with: "").replacingOccurrences(of: ".", with: " "))
+        .accessibilityLabel(CustomReminder.iconAccessibilityName(icon))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
