@@ -490,25 +490,31 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func setupGlobalShortcuts() {
         eventMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard event.modifierFlags.contains([.command, .shift]) else { return }
+            // Resolve the key through the current keyboard layout so the
+            // shortcuts follow the printed letters on non-US layouts.
+            guard let shortcut = GlobalShortcut.match(
+                unshifted: event.characters(byApplyingModifiers: .command),
+                shifted: event.characters(byApplyingModifiers: [.command, .shift]),
+                keyCode: event.keyCode
+            ) else { return }
 
             Task { @MainActor in
-                switch event.keyCode {
-                case 11: // B key
-                    self?.breakManager.startBreakNow()
-                case 35: // P key
-                    if self?.breakManager.isPausedByUser == true {
-                        self?.breakManager.resumeByUser()
+                guard let breakManager = self?.breakManager else { return }
+                switch shortcut {
+                case .startBreak:
+                    breakManager.startBreakNow()
+                case .togglePause:
+                    if breakManager.isPausedByUser {
+                        breakManager.resumeByUser()
                     } else {
-                        self?.breakManager.pauseByUser()
+                        breakManager.pauseByUser()
                     }
-                case 37: // L key — Start long break now (#14)
-                    self?.breakManager.startLongBreakNow()
-                case 18: // 1 key — Postpone 1 minute (#14)
-                    self?.breakManager.postponeBreak(seconds: 60)
-                case 23: // 5 key — Postpone 5 minutes (#14)
-                    self?.breakManager.postponeBreak(seconds: 300)
-                default:
-                    break
+                case .startLongBreak: // (#14)
+                    breakManager.startLongBreakNow()
+                case .postponeOneMinute: // (#14)
+                    breakManager.postponeBreak(seconds: 60)
+                case .postponeFiveMinutes: // (#14)
+                    breakManager.postponeBreak(seconds: 300)
                 }
             }
         }
