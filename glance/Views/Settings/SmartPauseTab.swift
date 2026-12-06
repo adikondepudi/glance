@@ -11,6 +11,15 @@ struct SmartPauseTab: View {
                 Toggle("Camera in Use", isOn: $settings.detectMeetings)
                     .help("Pauses breaks when your camera is active (meetings, video calls, recording)")
 
+                Toggle("Microphone in Use", isOn: $settings.detectMicrophone)
+                    .help("Pauses breaks when an app is using your microphone, including audio-only calls")
+
+                if settings.detectMicrophone {
+                    Text("Catches audio-only calls, like FaceTime Audio or iPhone calls on your Mac. Dictation and voice recording also pause breaks. Glance never listens; it only checks whether the microphone is on.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
                 Toggle("Video Playback", isOn: $settings.detectVideoPlayback)
 
                 if settings.detectVideoPlayback {

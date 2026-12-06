@@ -624,6 +624,15 @@ class BreakManager: ObservableObject {
     private func startSmartPauseMonitoring() {
         smartPauseMonitorTimer?.invalidate()
         smartPauseMonitorTimer = repeatingTimer(every: 5.0) { [weak self] in self?.checkSmartPause() }
+
+        // Detectors that can tell the moment something changes (the
+        // microphone turning on) check right away instead of waiting.
+        NotificationCenter.default.addObserver(forName: .smartPauseConditionsChanged, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                guard !Self.disableAutomaticTimersForTesting else { return }
+                self?.checkSmartPause()
+            }
+        }
     }
 
     private var canSmartPause: Bool {
@@ -1196,4 +1205,6 @@ extension Notification.Name {
     static let showPostureReminder = Notification.Name("showPostureReminder")
     static let showBlinkReminder = Notification.Name("showBlinkReminder")
     static let dismissPopover = Notification.Name("dismissPopover")
+    /// A smart-pause detector saw a change worth checking right away.
+    static let smartPauseConditionsChanged = Notification.Name("smartPauseConditionsChanged")
 }
