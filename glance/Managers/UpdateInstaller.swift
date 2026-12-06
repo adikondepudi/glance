@@ -55,8 +55,9 @@ struct StagedUpdate: Equatable {
 /// 2. Glance records a `PendingUpdateLaunch`, starts `helperScript` and quits.
 ///    The helper never touches an app bundle: it waits for Glance to exit
 ///    (stopping it after `quitTimeout`), opens the new version, and waits for
-///    it to confirm. If the new version can't even be opened, the helper
-///    skips the wait and goes straight to step 4, marking the attempt
+///    it to confirm. If the new version can't even be opened (`open` fails
+///    `openAttempts` times and no copy of it is running), the helper skips
+///    the wait and goes straight to step 4, marking the attempt
 ///    `unopenedMarker` so the failure isn't held against the version for good.
 /// 3. The new version confirms after running `launchConfirmationDelay`
 ///    seconds by renaming the handshake file `pending` to `confirmed`, then
@@ -97,7 +98,12 @@ enum UpdateInstaller {
     /// How long the helper waits for the copy that's quitting before it stops
     /// it with SIGKILL and goes on.
     static let quitTimeout = 20
-    /// Left in the handshake directory by the helper when `open` failed twice
+    /// How many times the helper tries `open`, this many seconds apart (and
+    /// once more after the last), before deciding the new version can't be
+    /// opened: about 30 seconds in all.
+    static let openAttempts = 5
+    static let openRetrySpacing = 6
+    /// Left in the handshake directory by the helper when `open` kept failing
     /// and it had the previous version put back: the new version never ran.
     /// Written by the helper and read by the restored copy — both the version
     /// being replaced — so not part of the handshake contract.
@@ -712,7 +718,7 @@ enum UpdateInstaller {
     static func spawnHelper(target: URL, restorer: URL?, handshake: URL, watch: Bool) -> Bool {
         let arguments = helperArguments(pid: getpid(), opener: "/usr/bin/open", target: target, restorer: restorer,
                                         handshake: handshake, watch: watch, window: launchConfirmationWindow,
-                                        quitTimeout: quitTimeout)
+                                        quitTimeout: quitTimeout, openRetrySpacing: openRetrySpacing)
         guard spawnDetached("/bin/sh", ["-c", helperScript, "glance-update"] + arguments) else {
             logger.error("Starting the update helper failed")
             return false
@@ -731,9 +737,9 @@ enum UpdateInstaller {
     /// The helper's arguments. Same-version only (the version being replaced
     /// starts the helper and is the restorer), so free to change.
     static func helperArguments(pid: pid_t, opener: String, target: URL, restorer: URL?, handshake: URL,
-                                watch: Bool, window: Int, quitTimeout: Int) -> [String] {
+                                watch: Bool, window: Int, quitTimeout: Int, openRetrySpacing: Int) -> [String] {
         [String(pid), opener, target.path, restorer?.path ?? "", handshake.path, watch ? "1" : "0", String(window),
-         restoreArgument, String(quitTimeout)]
+         restoreArgument, String(quitTimeout), String(openRetrySpacing)]
     }
 
     /// Run by `/bin/sh -c` with the paths as positional parameters — they're
@@ -742,25 +748,39 @@ enum UpdateInstaller {
     /// version's executable in its hidden copy, $5 handshake directory, $6 "1"
     /// to watch for the launch confirmation, $7 seconds to wait for it, $8 the
     /// argument that asks the previous version to put itself back, $9 seconds
-    /// to wait for the pid before stopping it.
+    /// to wait for the pid before stopping it, ${10} seconds between tries of
+    /// `open`.
     ///
     /// It never moves or deletes an app bundle (Glance does all of that, as
     /// itself): it waits for the pid to exit (after $9 seconds it sends it
     /// SIGKILL, and goes on regardless five seconds later), opens a new
     /// instance of the app in the background (`-n`: LaunchServices may still
-    /// list the one that just quit; `-g`: no focus stolen; one retry if `open`
-    /// fails), and with $6 waits for $5/confirmed. If that doesn't appear in
-    /// time, it renames $5/pending to $5/rollback — which fails if the new
-    /// version confirmed at the same moment — and only then runs the previous
-    /// version's executable directly (no LaunchServices, which needn't open a
-    /// hidden app) to restore itself. If `open` failed twice it does that at
-    /// once, leaving `unopenedMarker`. Each step is logged with
-    /// /usr/bin/logger (tag glance-update). Exits 0 unless it restored (2),
+    /// list the one that just quit; `-g`: no focus stolen), and with $6 waits
+    /// for $5/confirmed. `open` is tried up to `openAttempts` times, ${10}
+    /// seconds apart; it counts as opened anyway if, after a failure, one of
+    /// this user's processes other than $1 runs from $3/Contents/MacOS/ (a
+    /// fixed-string prefix match on its command line, never a pattern built
+    /// from the path; `ps | grep` would match grep itself). If $5/confirmed
+    /// doesn't appear in time, it renames $5/pending to $5/rollback — which
+    /// fails if the new version confirmed at the same moment — and only then
+    /// runs the previous version's executable directly (no LaunchServices,
+    /// which needn't open a hidden app) to restore itself. If `open` never
+    /// worked it does that at once, leaving `unopenedMarker`. Each step is
+    /// logged with /usr/bin/logger (tag glance-update). Exits 0 unless it restored (2),
     /// restored a version it couldn't open (3), or couldn't open the app
     /// without watching (1).
     static let helperScript = """
-        pid=$1 opener=$2 target=$3 restorer=$4 handshake=$5 watch=$6 window=$7 restore=$8 quit=$9
+        pid=$1 opener=$2 target=$3 restorer=$4 handshake=$5 watch=$6 window=$7 restore=$8 quit=$9 spacing=${10}
         say() { /usr/bin/logger -t glance-update "$1"; }
+        running() {
+            /bin/ps -xo pid=,command= | (
+                while read -r p c; do
+                    [ "$p" = "$pid" ] && continue
+                    case $c in "$target/Contents/MacOS/"*) exit 0 ;; esac
+                done
+                exit 1
+            )
+        }
         n=0
         while kill -0 "$pid" 2>/dev/null; do
             if [ "$n" -eq $((quit * 10)) ]; then
@@ -771,18 +791,21 @@ enum UpdateInstaller {
             n=$((n + 1))
             /bin/sleep 0.1
         done
-        if ! "$opener" -n -g "$target"; then
-            /bin/sleep 1
-            if ! "$opener" -n -g "$target"; then
-                say "Opening Glance failed twice"
+        tries=1
+        until "$opener" -n -g "$target"; do
+            /bin/sleep "$spacing"
+            if running; then say "Opening Glance reported a failure, but it's running"; break; fi
+            if [ "$tries" -ge \(openAttempts) ]; then
+                say "Opening Glance failed $tries times"
                 if [ "$watch" != 1 ]; then exit 1; fi
                 /bin/mv -- "$handshake/pending" "$handshake/rollback" 2>/dev/null || exit 0
-                : > "$handshake/\(unopenedMarker)"
+                /usr/bin/touch -- "$handshake/\(unopenedMarker)" 2>/dev/null
                 say "Putting the previous version back"
                 "$restorer" "$restore"
                 exit 3
             fi
-        fi
+            tries=$((tries + 1))
+        done
         if [ "$watch" != 1 ]; then say "Opened Glance"; exit 0; fi
         n=0
         while [ ! -e "$handshake/confirmed" ] && [ "$n" -lt $((window * 10)) ]; do

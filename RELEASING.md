@@ -103,8 +103,11 @@ your release unattended, so know how it behaves:
 - The helper stops a copy that hasn't quit after 20 seconds (SIGKILL), opens
   the new version in the background (`open -n -g`), and logs each step
   (`log show --last 1h --predicate 'process == "logger"' | grep glance-update`).
-  If `open` fails twice it puts the previous version back at once, and that
-  version is retried after three days rather than skipped for good.
+  If `open` fails, it tries again, up to five times over about 30 seconds;
+  a failure while the new version is running anyway counts as opened. If it
+  never opens, the helper puts the previous version back at once (exit 3,
+  an `unopened` marker in the handshake folder), and that version is retried
+  after three days rather than skipped for good.
 - A version that failed and may be retried is tried again as soon as its
   wait is over, without a relaunch.
 

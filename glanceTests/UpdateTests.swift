@@ -1138,11 +1138,19 @@ final class UpdateTests: XCTestCase {
     }
 
     /// Stands in for /usr/bin/open: logs each call's arguments as one line,
-    /// and fails if asked to.
-    private func makeOpener(failing: Bool = false) throws -> URL {
+    /// and fails its first `failures` calls.
+    private func makeOpener(failures: Int = 0) throws -> URL {
         let opener = scratch.appendingPathComponent("open")
-        try Data("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$(dirname \"$0\")/opened.log\"\nexit \(failing ? 1 : 0)\n".utf8)
-            .write(to: opener)
+        try? FileManager.default.removeItem(at: scratch.appendingPathComponent("open-count"))
+        let script = """
+            #!/bin/sh
+            dir=$(dirname "$0")
+            printf '%s\\n' "$*" >> "$dir/opened.log"
+            printf x >> "$dir/open-count"
+            [ $(( $(/usr/bin/wc -c < "$dir/open-count") )) -gt \(failures) ]
+
+            """
+        try Data(script.utf8).write(to: opener)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: opener.path)
         return opener
     }
@@ -1165,15 +1173,15 @@ final class UpdateTests: XCTestCase {
     }
 
     private func runHelper(target: URL, restorer: URL?, handshake: URL, watch: Bool, window: Int = 0,
-                           pid: pid_t? = nil, openFails: Bool = false) throws -> Int32 {
+                           pid: pid_t? = nil, openFailures: Int = 0, openRetrySpacing: Int = 0) throws -> Int32 {
         let pid = try pid ?? exitedPID()
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
         process.currentDirectoryURL = scratch
         process.arguments = ["-c", UpdateInstaller.helperScript, "glance-update"]
-            + UpdateInstaller.helperArguments(pid: pid, opener: try makeOpener(failing: openFails).path, target: target,
+            + UpdateInstaller.helperArguments(pid: pid, opener: try makeOpener(failures: openFailures).path, target: target,
                                               restorer: restorer, handshake: handshake, watch: watch, window: window,
-                                              quitTimeout: 0)
+                                              quitTimeout: 0, openRetrySpacing: openRetrySpacing)
         try process.run()
         process.waitUntilExit()
         return process.terminationStatus
@@ -1232,9 +1240,10 @@ final class UpdateTests: XCTestCase {
         XCTAssertFalse(exists(handshake.appendingPathComponent("rollback")))
     }
 
-    /// `open` failed twice: the new version never ran, so there's nothing to
-    /// wait 90 seconds for. The previous version is put back at once and the
-    /// attempt marked unopened, so it's retried later rather than skipped.
+    /// `open` failed every time and nothing runs from the app: the new version
+    /// never ran, so there's nothing to wait 90 seconds for. The previous
+    /// version is put back at once and the attempt marked unopened, so it's
+    /// retried later rather than skipped.
     func testHelperPutsThePreviousVersionBackAtOnceIfTheNewOneWontOpen() throws {
         let target = try makeBundle("Glance $HOME.app", marker: "new")
         let previous = try makePreviousCopy(".glance-old-4.app")
@@ -1242,17 +1251,56 @@ final class UpdateTests: XCTestCase {
         let started = Date()
 
         XCTAssertEqual(try runHelper(target: target, restorer: previous.executable, handshake: handshake, watch: true,
-                                     window: 60, openFails: true), 3)
+                                     window: 60, openFailures: 1000), 3)
         XCTAssertLessThan(Date().timeIntervalSince(started), 30, "no wait for a confirmation that can't come")
-        XCTAssertEqual(opened(), ["-n -g \(target.path)", "-n -g \(target.path)", "restorer \(UpdateInstaller.restoreArgument)"])
+        XCTAssertEqual(opened(), Array(repeating: "-n -g \(target.path)", count: UpdateInstaller.openAttempts)
+                       + ["restorer \(UpdateInstaller.restoreArgument)"])
         XCTAssertTrue(exists(handshake.appendingPathComponent("rollback")))
         XCTAssertTrue(exists(handshake.appendingPathComponent(UpdateInstaller.unopenedMarker)))
         XCTAssertFalse(exists(scratch.appendingPathComponent("PWNED")))
 
         // Without watching (reopening a restored copy) there's nothing to restore.
         let restored = try makeHandshake(["restored"], name: "r")
-        XCTAssertEqual(try runHelper(target: target, restorer: nil, handshake: restored, watch: false, openFails: true), 1)
+        XCTAssertEqual(try runHelper(target: target, restorer: nil, handshake: restored, watch: false, openFailures: 1000), 1)
         XCTAssertFalse(exists(restored.appendingPathComponent(UpdateInstaller.unopenedMarker)))
+        XCTAssertEqual(UpdateInstaller.openAttempts * UpdateInstaller.openRetrySpacing, 30, "about 30 seconds of tries")
+    }
+
+    /// A transient `open` failure is retried, not taken as a broken release.
+    func testHelperRetriesAnOpenThatFailsOnce() throws {
+        let target = try makeBundle("Glance $HOME.app", marker: "new")
+        let previous = try makePreviousCopy(".glance-old-5.app")
+        let handshake = try makeHandshake(["confirmed"])
+
+        XCTAssertEqual(try runHelper(target: target, restorer: previous.executable, handshake: handshake, watch: true,
+                                     openFailures: 1), 0)
+        XCTAssertEqual(opened(), ["-n -g \(target.path)", "-n -g \(target.path)"])
+        XCTAssertFalse(exists(handshake), "confirmed: the helper cleaned up")
+        XCTAssertFalse(exists(scratch.appendingPathComponent("PWNED")))
+    }
+
+    /// `open` reported a failure but the app runs anyway: that counts as
+    /// opened (no second instance, no `unopened`), and the usual wait for the
+    /// confirmation decides.
+    func testHelperCountsTheAppRunningAsOpenedWhateverOpenSays() throws {
+        let target = try makeBundle("Glance $HOME.app", marker: "new")
+        let previous = try makePreviousCopy(".glance-old-6.app")
+        let handshake = try makeHandshake(["pending"])
+        // A process whose command line is the app's executable, as LaunchServices starts it.
+        let app = Process()
+        app.executableURL = URL(fileURLWithPath: "/bin/bash")
+        app.arguments = ["-c", "exec -a \"$0\" /bin/sleep 600", target.appendingPathComponent("Contents/MacOS/glance").path]
+        try app.run()
+        defer { if app.isRunning { app.terminate() } }
+
+        // A second's spacing leaves bash ample time to exec.
+        XCTAssertEqual(try runHelper(target: target, restorer: previous.executable, handshake: handshake, watch: true,
+                                     openFailures: 1000, openRetrySpacing: 1), 2)
+        XCTAssertEqual(opened(), ["-n -g \(target.path)", "restorer \(UpdateInstaller.restoreArgument)"],
+                       "one open, then the usual wait and rollback")
+        XCTAssertTrue(exists(handshake.appendingPathComponent("rollback")))
+        XCTAssertFalse(exists(handshake.appendingPathComponent(UpdateInstaller.unopenedMarker)))
+        XCTAssertFalse(exists(scratch.appendingPathComponent("PWNED")))
     }
 
     /// A copy that won't quit is stopped (SIGKILL) instead of stranding the
