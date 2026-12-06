@@ -4,15 +4,22 @@ struct GlanceStatusEntity: AppEntity {
     static var typeDisplayRepresentation: TypeDisplayRepresentation = "Glance Status"
     static var defaultQuery = GlanceStatusQuery()
 
+    /// Which state the status describes. Drives the spoken dialog, so
+    /// `stateName` can be localized freely.
+    enum Kind: Sendable {
+        case working, reminding, shortBreak, longBreak, paused, smartPaused, idle, outsideSchedule, unknown
+    }
+
     var id: String
-    var stateName: String
+    var kind: Kind
+    var stateName: LocalizedStringResource
     var timeUntilBreak: String
     var breakTimeRemaining: String
     var breaksTaken: Int
     var isPaused: Bool
 
     var displayRepresentation: DisplayRepresentation {
-        DisplayRepresentation(title: "\(stateName)", subtitle: "Next break in \(timeUntilBreak)")
+        DisplayRepresentation(title: stateName, subtitle: "Next break in \(timeUntilBreak)")
     }
 }
 
@@ -32,26 +39,35 @@ struct GlanceStatusQuery: EntityQuery {
     private func fetchStatus() async -> GlanceStatusEntity {
         await MainActor.run {
             let manager = BreakManager.shared
-            let stateName: String
+            let kind: GlanceStatusEntity.Kind
+            let stateName: LocalizedStringResource
             switch manager.state {
             case .working:
+                kind = .working
                 stateName = "Working"
             case .reminding:
+                kind = .reminding
                 stateName = "Break reminder"
             case .onBreak(let isLong):
+                kind = isLong ? .longBreak : .shortBreak
                 stateName = isLong ? "Long break" : "Short break"
             case .paused:
+                kind = .paused
                 stateName = "Paused"
             case .smartPaused(let reason):
+                kind = .smartPaused
                 stateName = "Smart paused (\(reason))"
             case .idle:
+                kind = .idle
                 stateName = "Idle"
             case .outsideSchedule:
+                kind = .outsideSchedule
                 stateName = "Outside schedule"
             }
 
             return GlanceStatusEntity(
                 id: "current",
+                kind: kind,
                 stateName: stateName,
                 timeUntilBreak: manager.formattedTimeUntilBreak,
                 breakTimeRemaining: manager.formattedBreakTimeRemaining,
@@ -68,16 +84,19 @@ struct GetStatusIntent: AppIntent {
 
     func perform() async throws -> some IntentResult & ReturnsValue<GlanceStatusEntity> & ProvidesDialog {
         let status = try await GlanceStatusQuery().suggestedEntities().first
-            ?? GlanceStatusEntity(id: "current", stateName: "Unknown", timeUntilBreak: "--:--", breakTimeRemaining: "--:--", breaksTaken: 0, isPaused: false)
+            ?? GlanceStatusEntity(id: "current", kind: .unknown, stateName: "Unknown", timeUntilBreak: "--:--", breakTimeRemaining: "--:--", breaksTaken: 0, isPaused: false)
 
+        let taken = String(localized: "You've taken \(status.breaksTaken) breaks so far.")
         let dialog: IntentDialog
-        switch status.stateName {
-        case "Working":
-            dialog = "Glance is in working mode. Next break in \(status.timeUntilBreak). You've taken \(status.breaksTaken) breaks so far."
-        case "Paused":
-            dialog = "Glance is paused. You've taken \(status.breaksTaken) breaks so far."
-        case let name where name.contains("break"):
-            dialog = "You're on a \(status.stateName.lowercased()). Time remaining: \(status.breakTimeRemaining)."
+        switch status.kind {
+        case .working:
+            dialog = "Glance is in working mode. Next break in \(status.timeUntilBreak). \(taken)"
+        case .paused:
+            dialog = "Glance is paused. \(taken)"
+        case .shortBreak:
+            dialog = "You're on a short break. Time remaining: \(status.breakTimeRemaining)."
+        case .longBreak:
+            dialog = "You're on a long break. Time remaining: \(status.breakTimeRemaining)."
         default:
             dialog = "Glance status: \(status.stateName)."
         }

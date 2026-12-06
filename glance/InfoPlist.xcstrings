@@ -1,0 +1,342 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "CFBundleDisplayName" : {
+      "comment" : "Bundle display name",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "glance"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "glance"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "glance"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "glance"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "glance"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "glance"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "glance"
+          }
+        }
+      }
+    },
+    "CFBundleName" : {
+      "comment" : "Bundle name",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "glance"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "glance"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "glance"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "glance"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "glance"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "glance"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "glance"
+          }
+        }
+      }
+    },
+    "NSAppleEventsUsageDescription" : {
+      "comment" : "Privacy - AppleEvents Sending Usage Description",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "glance muss AppleScripts für Pausen-Automationen ausführen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "glance needs to run AppleScripts for break automations."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "glance necesita ejecutar AppleScripts para las automatizaciones de descansos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "glance doit exécuter des AppleScript pour les automatisations de pause."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "glanceは休憩のオートメーションを実行するためにAppleScriptを使用する必要があります。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O glance precisa executar AppleScripts para as automações de intervalo."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "glance 需要运行 AppleScript 来执行休息自动化。"
+          }
+        }
+      }
+    },
+    "NSCalendarsFullAccessUsageDescription" : {
+      "comment" : "Privacy - Calendars Full Access Usage Description",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "glance prüft, wann deine Kalenderereignisse beginnen und enden und ob du dabei als beschäftigt markiert bist, damit Pausen während Meetings zurückgehalten werden können. Ereignisdaten verlassen niemals deinen Mac."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "glance checks when your calendar events start and end, and whether they mark you as busy, so it can hold breaks during meetings. Event data never leaves your Mac."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "glance comprueba cuándo empiezan y terminan los eventos de tu calendario y si te marcan como ocupado, para poder retener los descansos durante las reuniones. Los datos de los eventos nunca salen de tu Mac."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "glance vérifie quand vos événements de calendrier commencent et se terminent, et s'ils vous indiquent comme occupé, afin de mettre les pauses en attente pendant les réunions. Les données des événements ne quittent jamais votre Mac."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "glanceは会議中に休憩を保留できるように、カレンダーのイベントの開始・終了時刻と、「予定あり」になっているかどうかを確認します。イベントデータがMacの外に送信されることはありません。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O glance verifica quando os eventos do seu calendário começam e terminam, e se eles marcam você como ocupado, para poder suspender os intervalos durante reuniões. Os dados dos eventos nunca saem do seu Mac."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "glance 会检查你的日历日程何时开始和结束，以及是否将你标记为忙碌，以便在会议期间暂缓休息。日程数据绝不会离开你的 Mac。"
+          }
+        }
+      }
+    },
+    "NSCalendarsUsageDescription" : {
+      "comment" : "Privacy - Calendars Usage Description",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "glance prüft, wann deine Kalenderereignisse beginnen und enden und ob du dabei als beschäftigt markiert bist, damit Pausen während Meetings zurückgehalten werden können. Ereignisdaten verlassen niemals deinen Mac."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "glance checks when your calendar events start and end, and whether they mark you as busy, so it can hold breaks during meetings. Event data never leaves your Mac."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "glance comprueba cuándo empiezan y terminan los eventos de tu calendario y si te marcan como ocupado, para poder retener los descansos durante las reuniones. Los datos de los eventos nunca salen de tu Mac."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "glance vérifie quand vos événements de calendrier commencent et se terminent, et s'ils vous indiquent comme occupé, afin de mettre les pauses en attente pendant les réunions. Les données des événements ne quittent jamais votre Mac."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "glanceは会議中に休憩を保留できるように、カレンダーのイベントの開始・終了時刻と、「予定あり」になっているかどうかを確認します。イベントデータがMacの外に送信されることはありません。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O glance verifica quando os eventos do seu calendário começam e terminam, e se eles marcam você como ocupado, para poder suspender os intervalos durante reuniões. Os dados dos eventos nunca saem do seu Mac."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "glance 会检查你的日历日程何时开始和结束，以及是否将你标记为忙碌，以便在会议期间暂缓休息。日程数据绝不会离开你的 Mac。"
+          }
+        }
+      }
+    },
+    "NSCameraUsageDescription" : {
+      "comment" : "Privacy - Camera Usage Description",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "glance prüft, ob deine Kamera aktiv ist, um Meetings zu erkennen und Pausenerinnerungen auszusetzen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "glance checks if your camera is active to detect meetings and pause break reminders."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "glance comprueba si la cámara está activa para detectar reuniones y pausar los recordatorios de descanso."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "glance vérifie si votre caméra est active pour détecter les réunions et suspendre les rappels de pause."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "glanceは会議を検出して休憩リマインダーを一時停止するために、カメラが使用中かどうかを確認します。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O glance verifica se a câmera está ativa para detectar reuniões e pausar os lembretes de intervalo."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "glance 会检查你的摄像头是否处于活跃状态，以检测会议并暂停休息提醒。"
+          }
+        }
+      }
+    },
+    "NSMicrophoneUsageDescription" : {
+      "comment" : "Privacy - Microphone Usage Description",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "glance prüft, ob dein Mikrofon aktiv ist, um Meetings zu erkennen und Pausenerinnerungen auszusetzen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "glance checks if your microphone is active to detect meetings and pause break reminders."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "glance comprueba si el micrófono está activo para detectar reuniones y pausar los recordatorios de descanso."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "glance vérifie si votre micro est actif pour détecter les réunions et suspendre les rappels de pause."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "glanceは会議を検出して休憩リマインダーを一時停止するために、マイクが使用中かどうかを確認します。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O glance verifica se o microfone está ativo para detectar reuniões e pausar os lembretes de intervalo."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "glance 会检查你的麦克风是否处于活跃状态，以检测会议并暂停休息提醒。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

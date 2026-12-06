@@ -37,14 +37,16 @@ struct SyncPeer: Identifiable, Equatable {
 /// nearby Macs and says hello on every connection. Macs that aren't paired get
 /// hello and pairing messages only. A paired Mac must prove it holds the
 /// pairing key (its sealed hello opens) before it counts as trusted; trusted
-/// Macs get a sealed heartbeat with this Mac's countdown every 2 s. It never
-/// changes break state: this Mac's countdown is only read, through the
-/// `countdown` closure handed in at init.
+/// Macs get a sealed heartbeat with this Mac's countdown every 2 s. The
+/// countdown is only read, through the `countdown` closure handed in at init.
+/// With `mirrorBreaks(...)`, breaks are also mirrored to and from trusted
+/// Macs (see `SyncBreakMirror`); that is the only way sync changes break
+/// state.
 ///
-/// Everything it depends on comes in through `init`, so tests can run
-/// several coordinators in one process over an in-memory transport with
-/// in-memory key stores and drive them with `syncTick()`, exactly like
-/// `BreakManager.tick()`.
+/// Everything it depends on comes in through `init` and `mirrorBreaks`, so
+/// tests can run several coordinators in one process over an in-memory
+/// transport with in-memory key stores and drive them with `syncTick()`,
+/// exactly like `BreakManager.tick()`.
 @MainActor
 final class SyncCoordinator: ObservableObject {
     static let heartbeatIntervalTicks = 2
@@ -93,6 +95,8 @@ final class SyncCoordinator: ObservableObject {
     private var pairingKeys: [DeviceID: SymmetricKey] = [:]
     private var activePairing: ActivePairing?
     private var pairingCooldownUntilTick = 0
+    /// Break mirroring; nil until `mirrorBreaks(_:showsRemoteBreaks:now:)`.
+    private var breakMirror: SyncBreakMirror?
     private var lastPairingPromptTick: Int?
 
     private struct PeerRecord {
@@ -103,6 +107,8 @@ final class SyncCoordinator: ObservableObject {
         var isAdvertised = false
         var isConnected = false
         var helloReceived = false
+        /// From the peer's latest hello on this connection.
+        var capabilities: [String] = []
         var isIncompatible = false
         var wasOnline = false
         var lastHeardTick = 0
@@ -123,6 +129,7 @@ final class SyncCoordinator: ObservableObject {
 
         mutating func resetConnection() {
             helloReceived = false
+            capabilities = []
             countdown = nil
             localNonce = nil
             remoteNonce = nil
@@ -197,6 +204,7 @@ final class SyncCoordinator: ObservableObject {
         loadPairings()
         isRunning = true
         transport.onEvent = { [weak self] event in self?.handle(event) }
+        breakMirror?.start(localID: id)
         transport.start(advertising: advertisement(for: id))
         if tickAutomatically {
             let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
@@ -222,6 +230,7 @@ final class SyncCoordinator: ObservableObject {
         }
         timer?.invalidate()
         timer = nil
+        breakMirror?.stop()
         transport.stop()
         transport.onEvent = nil
         records.removeAll()
@@ -260,6 +269,29 @@ final class SyncCoordinator: ObservableObject {
     /// Sends `message` sealed to every trusted peer.
     func broadcastSecurely(_ message: SyncMessage) {
         for id in trustedPeerIDs { sendSealed(message, to: id) }
+    }
+
+    // MARK: - Break mirroring
+
+    /// Mirrors breaks between this Mac and trusted Macs that support it. Call
+    /// once, before `start()`, so the first hello advertises it.
+    func mirrorBreaks(_ breaks: BreakControlling,
+                      showsRemoteBreaks: @escaping () -> Bool,
+                      now: @escaping () -> Date = Date.init) {
+        guard breakMirror == nil else { return }
+        let mirror = SyncBreakMirror(breaks: breaks, showsRemoteBreaks: showsRemoteBreaks, now: now)
+        mirror.send = { [weak self] event, peer in self?.sendBreakEvent(event, to: peer) }
+        breakMirror = mirror
+        if isRunning, let localID { mirror.start(localID: localID) }
+    }
+
+    /// Break events go only to trusted Macs whose hello says they mirror
+    /// breaks, and only sealed; older builds and unpaired Macs never see them.
+    private func sendBreakEvent(_ event: SyncEvent, to peer: DeviceID?) {
+        let targets = peer.map { [$0] } ?? records.keys.sorted()
+        for id in targets where records[id]?.capabilities.contains(SyncBreakMirror.capability) == true {
+            sendSecurely(.event(event), to: id)
+        }
     }
 
     // MARK: - Tick
@@ -386,6 +418,7 @@ final class SyncCoordinator: ObservableObject {
             let isFirst = !record.helloReceived
             record.helloName = Self.cleaned(hello.name)
             record.appVersion = Self.cleaned(hello.appVersion)
+            record.capabilities = hello.capabilities
             record.helloReceived = true
             let remote = hello.minProtocolVersion...max(hello.minProtocolVersion, hello.protocolVersion)
             record.isIncompatible = SyncProtocol.negotiate(local: supportedVersions, remote: remote) == nil
@@ -408,8 +441,8 @@ final class SyncCoordinator: ObservableObject {
             receivePairing(step, from: id)
 
         default:
-            // Presence (and anything newer) only counts sealed, from a
-            // trusted Mac; an unpair only counts sealed too.
+            // Presence, break events, unpair and anything newer only count
+            // sealed, from a trusted Mac. Cleartext ones are ignored.
             break
         }
     }
@@ -422,6 +455,7 @@ final class SyncCoordinator: ObservableObject {
         case .hello(let hello):
             record.helloName = Self.cleaned(hello.name)
             record.appVersion = Self.cleaned(hello.appVersion)
+            record.capabilities = hello.capabilities
             records[id] = record
             // A rename on the other Mac carries over to the pairing.
             if let name = record.helloName, var entry = paired[id], entry.name != name {
@@ -434,6 +468,10 @@ final class SyncCoordinator: ObservableObject {
             record.countdown = heartbeat.countdown
             record.countdownTick = tickCount
             records[id] = record
+
+        case .event(let event):
+            // Only ever reached through a sealed frame that opened.
+            if isTrusted(id) { breakMirror?.receive(event, from: id) }
 
         case .goodbye:
             records[id] = nil
@@ -759,7 +797,7 @@ final class SyncCoordinator: ObservableObject {
         SyncHello(name: deviceName, appVersion: appVersion,
                   protocolVersion: supportedVersions.upperBound,
                   minProtocolVersion: supportedVersions.lowerBound,
-                  capabilities: Self.capabilities,
+                  capabilities: Self.capabilities + (breakMirror == nil ? [] : [SyncBreakMirror.capability]),
                   nonce: records[peer]?.localNonce?.base64EncodedString(),
                   keyID: paired[peer] != nil ? pairingKeys[peer].map(SyncCrypto.keyID(for:)) : nil)
     }

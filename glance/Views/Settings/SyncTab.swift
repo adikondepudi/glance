@@ -19,6 +19,13 @@ struct SyncTab: View {
                               prompt: Text(SyncDeviceName.computerName))
                 }
 
+                Section("Breaks") {
+                    Toggle("Show breaks from my other Macs", isOn: $settings.syncShowRemoteBreaks)
+                    Text("A break that starts on another Mac starts here too, with the same time left, and skipping or ending it on any Mac ends it everywhere. Breaks from other Macs don't show while this Mac is paused, idle or outside its schedule.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
                 Section("Paired Macs") {
                     if sync.pairedPeers.isEmpty {
                         Text("No paired Macs yet. Pair one below to see its countdown here.")
@@ -49,7 +56,7 @@ struct SyncTab: View {
                 }
 
                 Section {
-                    Text("Only Macs you pair can see this Mac's countdown, and everything paired Macs send each other is encrypted. Other Macs on this network running glance with sync on see this Mac's name, nothing else.")
+                    Text("Only Macs you pair can see this Mac's countdown or share breaks with it, and everything paired Macs send each other is encrypted. Other Macs on this network running glance with sync on see this Mac's name, nothing else.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

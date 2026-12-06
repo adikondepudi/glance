@@ -9,11 +9,11 @@ class SoundManager {
     private let settings = AppSettings.shared
 
     static let builtInSounds: [(name: String, id: String)] = [
-        ("Chime", "chime"),
-        ("Bell", "bell"),
-        ("Gentle Ping", "ping"),
-        ("Glass", "glass"),
-        ("Breeze", "breeze"),
+        (String(localized: "Chime", comment: "Built-in sound name"), "chime"),
+        (String(localized: "Bell", comment: "Built-in sound name"), "bell"),
+        (String(localized: "Gentle Ping", comment: "Built-in sound name"), "ping"),
+        (String(localized: "Glass", comment: "Built-in sound name"), "glass"),
+        (String(localized: "Breeze", comment: "Built-in sound name"), "breeze"),
     ]
 
     private static let systemSoundMap: [String: String] = [

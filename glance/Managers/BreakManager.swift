@@ -32,6 +32,7 @@ class BreakManager: ObservableObject {
             if case .onBreak = state { return }
             isAwaitingBackToWork = false
             breakCountdownFinishedAt = nil
+            currentBreakID = nil
         }
     }
     @Published var secondsUntilBreak: Int = 0
@@ -111,6 +112,16 @@ class BreakManager: ObservableObject {
     /// The user postponed the current countdown, so it's never brought
     /// forward for an event — only held until after it.
     private var countdownPostponedByUser = false
+
+    /// Reports this Mac's break transitions to sync, which mirrors them to
+    /// the user's other Macs. Nil unless sync is on, so it changes nothing
+    /// otherwise.
+    var onLocalEvent: ((BreakLocalEvent) -> Void)?
+    /// Identifies the break on screen across Macs. Nil when not on a break.
+    private(set) var currentBreakID: UUID?
+    /// True while a transition from another Mac is being applied, so it
+    /// isn't reported back out as this Mac's own.
+    private var isApplyingRemoteEvent = false
 
     private init() {
         // Snapshot current settings so we can detect changes
@@ -353,6 +364,15 @@ class BreakManager: ObservableObject {
     }
 
     func startBreak(isLong: Bool, durationOverride: Int? = nil) {
+        startBreak(isLong: isLong, durationOverride: durationOverride, id: UUID(), alreadyElapsed: 0)
+    }
+
+    /// - Parameters:
+    ///   - id: The break's ID across Macs: new for this Mac's own breaks, the
+    ///     other Mac's for a mirrored one.
+    ///   - alreadyElapsed: How far into the break it starts, for a break
+    ///     mirrored from a Mac where it began earlier.
+    private func startBreak(isLong: Bool, durationOverride: Int?, id: UUID, alreadyElapsed: Int) {
         let duration: Int
         if let durationOverride {
             duration = durationOverride
@@ -362,12 +382,13 @@ class BreakManager: ObservableObject {
             duration = isLong ? settings.longBreakDuration : settings.shortBreakDuration
         }
         currentBreakDuration = duration
-        secondsIntoBreak = 0
+        secondsIntoBreak = min(max(alreadyElapsed, 0), duration)
         currentBreakIsDowngraded = false
         isAwaitingBackToWork = false
         breakCountdownFinishedAt = nil
         isMovementBreak = isLong && settings.movementBreaksEnabled
         state = .onBreak(isLong: isLong)
+        currentBreakID = id
 
         // Stats: record break started
         stats.recordBreakStarted(isLong: isLong)
@@ -403,6 +424,9 @@ class BreakManager: ObservableObject {
 
         breakTimer?.invalidate()
         breakTimer = repeatingTimer(every: 1.0) { [weak self] in self?.breakTimerTick(isLong: isLong) }
+
+        publishLocal(.breakStarted(id: id, isLong: isLong, duration: duration,
+                                   remaining: duration - secondsIntoBreak, message: currentMessage))
     }
 
     private func breakTimerTick(isLong: Bool) {
@@ -438,13 +462,14 @@ class BreakManager: ObservableObject {
         recordBreakCompletion(isLong: isLong, wasSkipped: false)
         breakCountdownFinishedAt = Date()
         isAwaitingBackToWork = true
+        if let id = currentBreakID { publishLocal(.breakEnded(id: id, ending: .completed)) }
     }
 
     /// "Back to work" on a finished break: ends it and starts the work
     /// countdown now.
     func backToWork() {
         guard isAwaitingBackToWork, case .onBreak(let isLong) = state else { return }
-        endBreak(isLong: isLong)
+        endBreak(isLong: isLong, wasSkipped: false, ending: .backToWork)
     }
 
     /// Ends the current break.
@@ -460,6 +485,12 @@ class BreakManager: ObservableObject {
     /// On a finished break waiting for "Back to work" the completion was
     /// already recorded, so this only leaves the break.
     func endBreak(isLong: Bool, wasSkipped: Bool = false) {
+        endBreak(isLong: isLong, wasSkipped: wasSkipped, ending: wasSkipped ? .skipped : .completed)
+    }
+
+    /// - Parameter ending: How the break ended, as reported to other Macs.
+    private func endBreak(isLong: Bool, wasSkipped: Bool, ending: BreakEnding) {
+        let endedID = currentBreakID
         breakTimer?.invalidate()
 
         if isAwaitingBackToWork {
@@ -480,6 +511,7 @@ class BreakManager: ObservableObject {
         }
 
         NotificationCenter.default.post(name: .dismissBreakOverlay, object: nil)
+        if let endedID { publishLocal(.breakEnded(id: endedID, ending: ending)) }
         resetWorkTimer()
     }
 
@@ -586,7 +618,7 @@ class BreakManager: ObservableObject {
         guard settings.allowEarlyEnd else { return }
         let progress = Double(secondsIntoBreak) / Double(currentBreakDuration)
         guard progress >= settings.earlyEndThreshold else { return }
-        endBreak(isLong: isLong)
+        endBreak(isLong: isLong, wasSkipped: false, ending: .endedEarly)
     }
 
     /// Pushes the upcoming break back. Only an upcoming break can be postponed:
@@ -668,6 +700,9 @@ class BreakManager: ObservableObject {
         guard canMakeCurrentBreakQuick, case .onBreak(let isLong) = state else { return }
         isMovementBreak = false
         currentBreakDuration = shortBreakSecondsForCurrentMode
+        if let id = currentBreakID {
+            publishLocal(.breakShortened(id: id, remaining: max(0, currentBreakDuration - secondsIntoBreak)))
+        }
         if secondsIntoBreak >= currentBreakDuration {
             breakCountdownDidFinish(isLong: isLong)
         }
@@ -709,6 +744,7 @@ class BreakManager: ObservableObject {
     /// Stats only — the skip streak, cadence and Breaks taken are left alone.
     /// A finished break waiting for Back to work already logged its completion.
     private func abandonBreakForPause(isLong: Bool) {
+        if let id = currentBreakID { publishLocal(.breakEnded(id: id, ending: .paused)) }
         if !isAwaitingBackToWork {
             stats.recordBreakSkipped()
         }
@@ -761,6 +797,9 @@ class BreakManager: ObservableObject {
         currentBreakDuration += extraSeconds
         postponeCountToday += 1
         stats.recordBreakPostponed()
+        if let id = currentBreakID {
+            publishLocal(.breakExtended(id: id, remaining: currentBreakDuration - secondsIntoBreak))
+        }
     }
 
     var canPostpone: Bool {
@@ -771,8 +810,8 @@ class BreakManager: ObservableObject {
 
     var formattedTimeSinceLastBreak: String {
         let mins = secondsSinceLastBreak / 60
-        if mins < 1 { return "Just started" }
-        return "\(mins)m without a break"
+        if mins < 1 { return String(localized: "Just started", comment: "Time since the last break, under a minute") }
+        return String(localized: "\(mins)m without a break", comment: "Minutes since the last break, abbreviated")
     }
 
     // MARK: - Smart Pause
@@ -866,9 +905,9 @@ class BreakManager: ObservableObject {
             allowEarlyStart: !countdownPostponedByUser
         )
 
-        if case .inEvent = decision { return "Calendar Event" }
+        if case .inEvent = decision { return String(localized: "Calendar Event", comment: "Why breaks are paused; shown in the menu bar") }
         if let until = calendarHoldUntil {
-            if now < until { return "Upcoming Event" }
+            if now < until { return String(localized: "Upcoming Event", comment: "Why breaks are paused; shown in the menu bar") }
             calendarHoldUntil = nil
         }
 
@@ -877,7 +916,7 @@ class BreakManager: ObservableObject {
             return nil
         case .holdUntil(let end):
             calendarHoldUntil = end
-            return "Upcoming Event"
+            return String(localized: "Upcoming Event", comment: "Why breaks are paused; shown in the menu bar")
         case .startEarly(let start):
             if state == .working || state == .reminding {
                 let seconds = max(0, Int(start.timeIntervalSince(now).rounded(.up)))
@@ -1037,7 +1076,7 @@ class BreakManager: ObservableObject {
 
     var formattedPomodoroCycle: String {
         let current = (pomodoroCycle % settings.pomodoroLongBreakAfter) + 1
-        return "Cycle \(current)/\(settings.pomodoroLongBreakAfter)"
+        return String(localized: "Cycle \(current)/\(settings.pomodoroLongBreakAfter)", comment: "Pomodoro cycle progress, e.g. Cycle 2/4")
     }
 
     // MARK: - Schedule
@@ -1123,10 +1162,10 @@ class BreakManager: ObservableObject {
     /// breaks with the feature off are untouched.
     private func randomMessage(isLong: Bool = false) -> String {
         if isLong && settings.movementBreaksEnabled {
-            return settings.movementMessages.randomElement() ?? "Stand up and move for a few minutes"
+            return settings.movementMessages.randomElement() ?? String(localized: "Stand up and move for a few minutes", comment: "Default movement break prompt")
         }
         let messages = settings.customMessages
-        return messages.randomElement() ?? "Look away and rest your eyes"
+        return messages.randomElement() ?? String(localized: "Look away and rest your eyes", comment: "Default break message")
     }
 
     /// How much idle time right at break end is tolerated as "just reaching
@@ -1277,7 +1316,99 @@ class BreakManager: ObservableObject {
         if mins > 0 {
             return String(format: "%d:%02d", mins, secs)
         }
-        return "\(secs)s"
+        return String(localized: "\(secs)s", comment: "Seconds left in a break, abbreviated")
+    }
+
+    // MARK: - Breaks Mirrored from Other Macs
+
+    private func publishLocal(_ event: BreakLocalEvent) {
+        guard !isApplyingRemoteEvent else { return }
+        onLocalEvent?(event)
+    }
+
+    var runningBreak: RunningBreak? {
+        guard let id = currentBreakID, case .onBreak(let isLong) = state else { return nil }
+        return RunningBreak(id: id, isLong: isLong, duration: currentBreakDuration,
+                            remaining: max(0, currentBreakDuration - secondsIntoBreak),
+                            message: currentMessage, isAwaitingBackToWork: isAwaitingBackToWork)
+    }
+
+    /// Applies a break transition from another Mac through the same paths
+    /// this Mac's own transitions take, minus the checks that gate this
+    /// Mac's controls (skip difficulty, the early-end threshold): the user
+    /// already chose on the other Mac. Sounds, automations, stats and this
+    /// Mac's "Keep the break up until I end it" all apply as usual. Never
+    /// reported back through `onLocalEvent`.
+    func applyRemote(_ event: RemoteBreakEvent) {
+        isApplyingRemoteEvent = true
+        defer { isApplyingRemoteEvent = false }
+
+        switch event {
+        case let .start(id, isLong, duration, remaining, message):
+            guard state == .working || state == .reminding, duration > 0, remaining > 0 else { return }
+            workTimer?.invalidate()
+            reminderDismissTimer?.invalidate()
+            NotificationCenter.default.post(name: .dismissBreakReminder, object: nil)
+            currentMessage = message.isEmpty ? randomMessage(isLong: isLong) : message
+            startBreak(isLong: isLong, durationOverride: duration, id: id,
+                       alreadyElapsed: duration - min(remaining, duration))
+
+        case let .adopt(id, duration, remaining):
+            // Same overlay, same stats entry: only the ID and timing change.
+            guard runningBreak != nil, !isAwaitingBackToWork, remaining > 0 else { return }
+            currentBreakID = id
+            currentBreakDuration = max(duration, remaining)
+            secondsIntoBreak = currentBreakDuration - remaining
+
+        case let .extend(id, remaining):
+            retimeMirroredBreak(id: id, remaining: remaining)
+
+        case let .shorten(id, remaining):
+            guard currentBreakID == id, !isAwaitingBackToWork else { return }
+            isMovementBreak = false
+            retimeMirroredBreak(id: id, remaining: remaining)
+
+        case let .end(id, ending):
+            guard currentBreakID == id, case .onBreak(let isLong) = state else { return }
+            endMirroredBreak(isLong: isLong, ending: ending)
+        }
+    }
+
+    private func retimeMirroredBreak(id: UUID, remaining: Int) {
+        guard currentBreakID == id, !isAwaitingBackToWork, case .onBreak(let isLong) = state else { return }
+        currentBreakDuration = secondsIntoBreak + max(0, remaining)
+        if remaining <= 0 {
+            breakCountdownDidFinish(isLong: isLong)
+        }
+    }
+
+    private func endMirroredBreak(isLong: Bool, ending: BreakEnding) {
+        switch ending {
+        case .completed:
+            // The countdown is over everywhere; this Mac's own "Keep the
+            // break up until I end it" decides whether the overlay waits.
+            guard !isAwaitingBackToWork else { return }
+            breakTimer?.invalidate()
+            secondsIntoBreak = max(secondsIntoBreak, currentBreakDuration)
+            breakCountdownDidFinish(isLong: isLong)
+        case .skipped:
+            if isAwaitingBackToWork {
+                endBreak(isLong: isLong, wasSkipped: false, ending: ending)
+            } else {
+                breaksSkippedCount += 1
+                stats.recordBreakSkipped()
+                endBreak(isLong: isLong, wasSkipped: true, ending: ending)
+            }
+        case .endedEarly, .backToWork:
+            endBreak(isLong: isLong, wasSkipped: false, ending: ending)
+        case .paused:
+            // Taken down without being taken, as a pause does here. Only the
+            // break is mirrored: this Mac goes back to work, not to paused.
+            breakTimer?.invalidate()
+            abandonBreakForPause(isLong: isLong)
+            NotificationCenter.default.post(name: .dismissBreakOverlay, object: nil)
+            resetWorkTimer()
+        }
     }
 
     // MARK: - Testing Support
@@ -1322,6 +1453,7 @@ class BreakManager: ObservableObject {
         secondsSinceLastBreak = 0
         lastTriggeredScheduledBreaks.removeAll()
         lastScheduledBreakCheckMinute = -1
+        onLocalEvent = nil
 
         resetWorkTimer()
     }
@@ -1368,6 +1500,8 @@ class BreakManager: ObservableObject {
         applySmartPause(activityReason: activityReason)
     }
 }
+
+extension BreakManager: BreakControlling {}
 
 // MARK: - Notification Names
 

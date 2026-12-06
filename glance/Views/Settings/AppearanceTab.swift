@@ -64,11 +64,11 @@ struct AppearanceTab: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
 
-                        presetButton("Night", start: "#1a1a2e", end: "#16213e")
-                        presetButton("Ocean", start: "#0f3460", end: "#16213e")
-                        presetButton("Forest", start: "#1b4332", end: "#081c15")
-                        presetButton("Sunset", start: "#370617", end: "#03071e")
-                        presetButton("Purple", start: "#240046", end: "#10002b")
+                        presetButton(String(localized: "Night", comment: "Gradient preset name"), start: "#1a1a2e", end: "#16213e")
+                        presetButton(String(localized: "Ocean", comment: "Gradient preset name"), start: "#0f3460", end: "#16213e")
+                        presetButton(String(localized: "Forest", comment: "Gradient preset name"), start: "#1b4332", end: "#081c15")
+                        presetButton(String(localized: "Sunset", comment: "Gradient preset name"), start: "#370617", end: "#03071e")
+                        presetButton(String(localized: "Purple", comment: "Gradient preset name"), start: "#240046", end: "#10002b")
                     }
 
                     if settings.breakBackgroundStyle == .animatedGradient {
@@ -95,7 +95,7 @@ struct AppearanceTab: View {
 
                 case .image:
                     HStack {
-                        Text(settings.breakImagePath.isEmpty ? "No image selected" : URL(fileURLWithPath: settings.breakImagePath).lastPathComponent)
+                        Text(settings.breakImagePath.isEmpty ? String(localized: "No image selected") : URL(fileURLWithPath: settings.breakImagePath).lastPathComponent)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
 

@@ -15,7 +15,7 @@ struct BreaksTab: View {
                     set: { settings.timerMode = $0 }
                 )) {
                     ForEach(TimerMode.allCases, id: \.self) { mode in
-                        Text(mode.rawValue).tag(mode)
+                        Text(mode.displayName).tag(mode)
                     }
                 }
                 .pickerStyle(.segmented)
@@ -137,7 +137,7 @@ struct BreaksTab: View {
                     set: { settings.skipDifficulty = $0 }
                 )) {
                     ForEach(SkipDifficulty.allCases, id: \.self) { level in
-                        Text(level.rawValue).tag(level)
+                        Text(level.displayName).tag(level)
                     }
                 }
                 .pickerStyle(.segmented)
@@ -166,7 +166,7 @@ struct BreaksTab: View {
                         set: { settings.lockOnBreakMode = $0 }
                     )) {
                         ForEach(LockOnBreakMode.allCases, id: \.self) { mode in
-                            Text(mode.rawValue).tag(mode)
+                            Text(mode.displayName).tag(mode)
                         }
                     }
                 }
@@ -176,14 +176,14 @@ struct BreaksTab: View {
                 ForEach(settings.scheduledBreaks) { sb in
                     HStack {
                         VStack(alignment: .leading) {
-                            Text(sb.name.isEmpty ? "Untitled" : sb.name)
+                            Text(sb.name.isEmpty ? String(localized: "Untitled", comment: "Name shown for an item the user hasn't named") : sb.name)
                                 .font(.callout)
                             Text(sb.formattedTime)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Toggle("Enable \(sb.name.isEmpty ? "Untitled" : sb.name)", isOn: Binding(
+                        Toggle("Enable \(sb.name.isEmpty ? String(localized: "Untitled", comment: "Name shown for an item the user hasn't named") : sb.name)", isOn: Binding(
                             get: { sb.enabled },
                             set: { newValue in
                                 var breaks = settings.scheduledBreaks
@@ -201,7 +201,7 @@ struct BreaksTab: View {
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Delete \(sb.name.isEmpty ? "Untitled" : sb.name)")
+                        .accessibilityLabel("Delete \(sb.name.isEmpty ? String(localized: "Untitled", comment: "Name shown for an item the user hasn't named") : sb.name)")
                     }
                 }
 
@@ -247,9 +247,9 @@ struct BreaksTab: View {
             Section("Postpone Limits") {
                 Picker("Max postpones per day", selection: $settings.maxPostponesPerDay) {
                     Text("Unlimited").tag(0)
-                    Text("3").tag(3)
-                    Text("5").tag(5)
-                    Text("10").tag(10)
+                    Text(verbatim: "3").tag(3)
+                    Text(verbatim: "5").tag(5)
+                    Text(verbatim: "10").tag(10)
                 }
 
                 if settings.maxPostponesPerDay > 0 {
@@ -291,9 +291,9 @@ struct BreaksTab: View {
 
     private var skipDescription: String {
         switch settings.skipDifficulty {
-        case .casual: return "Skip any break anytime without restrictions."
-        case .balanced: return "Skip button appears after a short delay."
-        case .hardcore: return "Breaks cannot be skipped at all."
+        case .casual: return String(localized: "Skip any break anytime without restrictions.", comment: "Explains the selected skip difficulty")
+        case .balanced: return String(localized: "Skip button appears after a short delay.", comment: "Explains the selected skip difficulty")
+        case .hardcore: return String(localized: "Breaks cannot be skipped at all.", comment: "Explains the selected skip difficulty")
         }
     }
 

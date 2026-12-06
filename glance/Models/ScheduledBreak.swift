@@ -21,7 +21,7 @@ struct ScheduledBreak: Codable, Identifiable, Equatable {
 
     var formattedTime: String {
         let formatter = DateFormatter()
-        formatter.dateFormat = "h:mm a"
+        formatter.setLocalizedDateFormatFromTemplate("jmm")
         let components = DateComponents(hour: hour, minute: minute)
         if let date = Calendar.current.date(from: components) {
             return formatter.string(from: date)

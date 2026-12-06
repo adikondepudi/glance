@@ -42,9 +42,11 @@ Glance runs as a menu bar app — look for the icon in the top-right of your scr
 
 **Focus Sync** — Optionally sync breaks to an iOS/macOS Focus mode via Shortcuts, so every Apple device you own reflects break state. See [Sync breaks to your other devices](#sync-breaks-to-your-other-devices-focus) below.
 
-**Mac Sync** — Optionally see the break countdowns of your other Macs running glance on the same local network. Pair each Mac once by comparing a 6-digit code; only paired Macs see each other, over an encrypted connection. Off by default; nothing leaves your network.
+**Mac Sync** — Optionally sync with your other Macs running glance on the same local network: see their countdowns, and take breaks together. A break that starts on one Mac shows on the others, and skipping it on any Mac ends it everywhere. Pair each Mac once by comparing a 6-digit code; only paired Macs share anything, over an encrypted connection. Off by default; nothing leaves your network.
 
 **Keyboard Shortcuts** — `Cmd+Shift+B` to start a break, `Cmd+Shift+P` to pause/resume.
+
+**Languages** — English, Spanish, French, German, Portuguese (Brazil), Japanese and Simplified Chinese. Glance follows your Mac's language (or pick one per app in System Settings → General → Language & Region).
 
 ## Sync breaks to your other devices (Focus)
 
@@ -104,6 +106,10 @@ Glance may ask for:
 - **Calendars** — Calendar-aware breaks (only if you turn them on; Glance reads just event times and availability, on your Mac)
 
 The app checks whether your camera is in use to detect meetings, but does not access the camera feed itself.
+
+## Translations
+
+The translations haven't been reviewed by native speakers yet. If something reads awkwardly or is wrong in your language, please open a pull request — edit `glance/Localizable.xcstrings` (or `glance/InfoPlist.xcstrings` for permission prompts) in Xcode's String Catalog editor or as JSON. New languages are welcome too.
 
 ## License
 

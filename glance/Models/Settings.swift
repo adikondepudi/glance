@@ -8,12 +8,29 @@ enum SkipDifficulty: String, CaseIterable, Codable {
     case casual = "Casual"
     case balanced = "Balanced"
     case hardcore = "Hardcore"
+
+    // Raw values are persisted in UserDefaults; show `displayName` in the UI.
+    var displayName: String {
+        switch self {
+        case .casual: return String(localized: "Casual", comment: "Skip difficulty level")
+        case .balanced: return String(localized: "Balanced", comment: "Skip difficulty level")
+        case .hardcore: return String(localized: "Hardcore", comment: "Skip difficulty level")
+        }
+    }
 }
 
 enum MenuBarStyle: String, CaseIterable, Codable {
     case iconOnly = "Icon Only"
     case textOnly = "Text Only"
     case iconAndText = "Icon and Text"
+
+    var displayName: String {
+        switch self {
+        case .iconOnly: return String(localized: "Icon Only", comment: "Menu bar display style")
+        case .textOnly: return String(localized: "Text Only", comment: "Menu bar display style")
+        case .iconAndText: return String(localized: "Icon and Text", comment: "Menu bar display style")
+        }
+    }
 }
 
 enum MenuBarIcon: String, CaseIterable, Codable {
@@ -28,17 +45,39 @@ enum MenuBarIcon: String, CaseIterable, Codable {
 enum TimerMode: String, CaseIterable, Codable {
     case interval = "Interval"
     case pomodoro = "Pomodoro"
+
+    var displayName: String {
+        switch self {
+        case .interval: return String(localized: "Interval", comment: "Timer mode: breaks at a fixed interval")
+        case .pomodoro: return String(localized: "Pomodoro", comment: "Timer mode: Pomodoro technique")
+        }
+    }
 }
 
 enum LockOnBreakMode: String, CaseIterable, Codable {
     case all = "All Breaks"
     case longOnly = "Long Breaks Only"
     case shortOnly = "Short Breaks Only"
+
+    var displayName: String {
+        switch self {
+        case .all: return String(localized: "All Breaks", comment: "Which breaks lock the screen")
+        case .longOnly: return String(localized: "Long Breaks Only", comment: "Which breaks lock the screen")
+        case .shortOnly: return String(localized: "Short Breaks Only", comment: "Which breaks lock the screen")
+        }
+    }
 }
 
 enum SmartPauseVideoMode: String, CaseIterable, Codable {
     case frontmostOnly = "Frontmost Only"
     case background = "Running in Background Too"
+
+    var displayName: String {
+        switch self {
+        case .frontmostOnly: return String(localized: "Frontmost Only", comment: "Video playback detection: only the frontmost app")
+        case .background: return String(localized: "Running in Background Too", comment: "Video playback detection: background apps count too")
+        }
+    }
 }
 
 // Raw values match the strings already persisted by early releases
@@ -52,11 +91,11 @@ enum BreakBackgroundStyle: String, CaseIterable, Codable {
 
     var displayName: String {
         switch self {
-        case .gradient: return "Gradient"
-        case .solid: return "Solid Color"
-        case .image: return "Image"
-        case .blur: return "Blurred Screen"
-        case .animatedGradient: return "Animated Gradient"
+        case .gradient: return String(localized: "Gradient", comment: "Break background style")
+        case .solid: return String(localized: "Solid Color", comment: "Break background style")
+        case .image: return String(localized: "Image", comment: "Break background style")
+        case .blur: return String(localized: "Blurred Screen", comment: "Break background style")
+        case .animatedGradient: return String(localized: "Animated Gradient", comment: "Break background style")
         }
     }
 }
@@ -65,6 +104,14 @@ enum DeepFocusMode: String, CaseIterable, Codable {
     case foregroundFullscreen = "Foreground & Fullscreen"
     case foreground = "Foreground"
     case open = "When Open"
+
+    var displayName: String {
+        switch self {
+        case .foregroundFullscreen: return String(localized: "Foreground & Fullscreen", comment: "When a deep focus app pauses breaks")
+        case .foreground: return String(localized: "Foreground", comment: "When a deep focus app pauses breaks")
+        case .open: return String(localized: "When Open", comment: "When a deep focus app pauses breaks")
+        }
+    }
 }
 
 struct DeepFocusApp: Codable, Identifiable, Equatable {
@@ -105,6 +152,15 @@ struct AutomationAction: Codable, Identifiable {
         case breakEnd = "Break End"
         case longBreakStart = "Long Break Start"
         case longBreakEnd = "Long Break End"
+
+        var displayName: String {
+            switch self {
+            case .breakStart: return String(localized: "Break Start", comment: "Automation trigger")
+            case .breakEnd: return String(localized: "Break End", comment: "Automation trigger")
+            case .longBreakStart: return String(localized: "Long Break Start", comment: "Automation trigger")
+            case .longBreakEnd: return String(localized: "Long Break End", comment: "Automation trigger")
+            }
+        }
     }
 
     init(name: String = "", script: String = "", isAppleScript: Bool = true, trigger: AutomationTrigger = .breakStart, enabled: Bool = true) {
@@ -285,6 +341,7 @@ class AppSettings: ObservableObject {
     // MARK: Mac Sync (other Macs on the local network; DeviceID lives under "syncDeviceID")
     @AppStorage("syncEnabled") var syncEnabled: Bool = false
     @AppStorage("syncDeviceName") var syncDeviceName: String = "" // empty = this Mac's computer name
+    @AppStorage("syncShowRemoteBreaks") var syncShowRemoteBreaks: Bool = true // breaks started on other Macs show here
 
     // MARK: Complex Settings (JSON-encoded in UserDefaults)
 
@@ -339,10 +396,10 @@ class AppSettings: ObservableObject {
     var customMessages: [String] {
         get {
             UserDefaults.standard.stringArray(forKey: "customMessages") ?? [
-                "Look at something 20 feet away",
-                "Blink and breathe deeply",
-                "Stretch your shoulders",
-                "Rest your eyes, you deserve it"
+                String(localized: "Look at something 20 feet away", comment: "Default break message"),
+                String(localized: "Blink and breathe deeply", comment: "Default break message"),
+                String(localized: "Stretch your shoulders", comment: "Default break message"),
+                String(localized: "Rest your eyes, you deserve it", comment: "Default break message")
             ]
         }
         set {
@@ -352,16 +409,16 @@ class AppSettings: ObservableObject {
     }
 
     static let defaultMovementMessages: [String] = [
-        "Walk a loop around your home",
-        "Refill your water bottle",
-        "10 bodyweight squats",
-        "Stretch your hip flexors — deep lunge, each side",
-        "Doorway chest stretch",
-        "Shoulder rolls and a neck stretch",
-        "Step outside for fresh air",
-        "Calf raises while you wait",
-        "Walk while you take that call",
-        "Touch your toes and hang for 30 seconds"
+        String(localized: "Walk a loop around your home", comment: "Default movement break prompt"),
+        String(localized: "Refill your water bottle", comment: "Default movement break prompt"),
+        String(localized: "10 bodyweight squats", comment: "Default movement break prompt"),
+        String(localized: "Stretch your hip flexors — deep lunge, each side", comment: "Default movement break prompt"),
+        String(localized: "Doorway chest stretch", comment: "Default movement break prompt"),
+        String(localized: "Shoulder rolls and a neck stretch", comment: "Default movement break prompt"),
+        String(localized: "Step outside for fresh air", comment: "Default movement break prompt"),
+        String(localized: "Calf raises while you wait", comment: "Default movement break prompt"),
+        String(localized: "Walk while you take that call", comment: "Default movement break prompt"),
+        String(localized: "Touch your toes and hang for 30 seconds", comment: "Default movement break prompt")
     ]
 
     var movementMessages: [String] {
