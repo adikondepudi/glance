@@ -12,10 +12,25 @@ enum SyncTransportEvent: Equatable {
     case connected(DeviceID)
     /// The channel to `peer` closed. While the peer is still advertised, the
     /// transport reconnects on its own (backoff 1, 2, 5, then every 15 s).
+    /// When the transport rebuilds itself (after the Mac wakes or the network
+    /// changes), every connected peer is reported `disconnected` and every
+    /// known one `peerLost`, then found and connected again from scratch.
     case disconnected(DeviceID)
     /// An envelope from a connected peer. The transport has checked that
     /// `sender` matches the peer on that channel.
     case received(SyncEnvelope)
+    /// Whether this Mac can look for others on the local network. Reported
+    /// when it changes; never sent over the wire.
+    case networkStatus(SyncNetworkStatus)
+}
+
+/// What the transport knows about this Mac's access to the local network.
+enum SyncNetworkStatus: Equatable {
+    /// Browsing works (or nothing says otherwise).
+    case ok
+    /// macOS refused local network access: on macOS 15 and later, glance is
+    /// turned off in System Settings → Privacy & Security → Local Network.
+    case localNetworkDenied
 }
 
 /// The seam between `SyncCoordinator` and the network. Production uses

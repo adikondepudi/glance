@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Network
 import os.log
@@ -5,41 +6,58 @@ import os.log
 /// `SyncTransport` over the local network: advertises `_glance-sync._tcp`
 /// with NWListener, finds other Macs with NWBrowser, and talks
 /// length-prefixed JSON over plain TCP NWConnections. Peer-to-peer Wi-Fi
-/// (AWDL) is off, so traffic stays on the network the Macs are joined to.
+/// (AWDL), cellular, and VPN and other tunnel interfaces are never used, so
+/// traffic stays on the network the Macs are joined to (Wi-Fi, Ethernet or
+/// Thunderbolt Bridge).
+///
+/// Network.framework objects can go quietly dead across sleep and network
+/// changes, so the whole stack (listener, browser, connections) is rebuilt
+/// after the Mac wakes and when its interfaces change (`SyncRestartPolicy`).
 ///
 /// All Network.framework work happens on one private serial queue; events
 /// hop to the main thread.
 final class BonjourSyncTransport: SyncTransport, @unchecked Sendable {
     static let serviceType = "_glance-sync._tcp"
     private static let connectTimeoutSeconds = 5
+    /// kDNSServiceErr_PolicyDenied: macOS refused local network access
+    /// (Apple TN3179).
+    static let policyDeniedError: Int32 = -65570
+    /// Interface name prefixes of VPN and other tunnels (`utun3`, `ipsec0`,
+    /// `ppp0`, `gif0`, `stf0`).
+    static let tunnelInterfacePrefixes = ["utun", "ipsec", "ppp", "gif", "stf"]
 
     /// Main thread only.
     var onEvent: (@MainActor (SyncTransportEvent) -> Void)?
     /// Main thread only. Bumped by start/stop so events from a previous
     /// session that are still in flight get dropped.
     private var mainSession = 0
+    /// Main thread only.
+    private var wakeObserver: NSObjectProtocol?
 
     // Everything below is confined to `queue`.
     private let queue = DispatchQueue(label: "com.glance.sync.transport")
     private let core = SyncLinkCore()
     private var session = 0
+    /// Bumped whenever the listener and browser are torn down, so callbacks
+    /// from old ones (and their connections) are ignored.
+    private var generation = 0
     private var listener: NWListener?
     private var browser: NWBrowser?
     private var endpoints: [DeviceID: NWEndpoint] = [:]
     private var dialWakeup: DispatchWorkItem?
+    private var pathMonitor: NWPathMonitor?
+    /// The latest network path; nil until the monitor reports the first one.
+    /// The listener and browser wait for it, so they know which interfaces
+    /// are tunnels.
+    private var currentPath: NWPath?
+    private var restartPolicy = SyncRestartPolicy()
+    private var restartTimer: DispatchWorkItem?
+    /// The network status last reported this session.
+    private var reportedNetworkStatus: SyncNetworkStatus?
     private let logger = Logger(subsystem: "com.glance.app", category: "Sync")
 
     init() {
-        core.emit = { [weak self] event in
-            guard let self else { return }
-            let session = self.session
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    guard session == self.mainSession else { return }
-                    self.onEvent?(event)
-                }
-            }
-        }
+        core.emit = { [weak self] event in self?.report(event) }
     }
 
     // MARK: SyncTransport
@@ -47,6 +65,7 @@ final class BonjourSyncTransport: SyncTransport, @unchecked Sendable {
     func start(advertising advertisement: SyncAdvertisement) {
         mainSession += 1
         let session = mainSession
+        observeWake()
         queue.async { self.startOnQueue(advertisement, session: session) }
     }
 
@@ -61,6 +80,10 @@ final class BonjourSyncTransport: SyncTransport, @unchecked Sendable {
     func stop() {
         mainSession += 1
         let session = mainSession
+        if let wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+        }
+        wakeObserver = nil
         queue.async { self.stopOnQueue(session: session) }
     }
 
@@ -80,19 +103,49 @@ final class BonjourSyncTransport: SyncTransport, @unchecked Sendable {
         queue.async { self.core.preferredPeers = peers }
     }
 
+    /// Main thread.
+    private func observeWake() {
+        guard wakeObserver == nil else { return }
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: nil
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.queue.async { self.systemDidWake() }
+        }
+    }
+
+    /// Hands an event to the main thread, unless its session has ended by then.
+    private func report(_ event: SyncTransportEvent) {
+        let session = self.session
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                guard session == self.mainSession else { return }
+                self.onEvent?(event)
+            }
+        }
+    }
+
     // MARK: Lifecycle (queue)
 
     private static var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
-    private static func parameters() -> NWParameters {
+    private static func parameters(excluding tunnels: [NWInterface]) -> NWParameters {
         let tcp = NWProtocolTCP.Options()
         tcp.connectionTimeout = connectTimeoutSeconds
         let parameters = NWParameters(tls: nil, tcp: tcp)
         parameters.includePeerToPeer = false
-        // The local network only: no VPN tunnels (utun is "other") or
-        // cellular. `isLocalNetwork` checks each accepted peer as a backstop.
-        parameters.prohibitedInterfaceTypes = [.other, .cellular]
+        // The local network only: cellular by type, VPN and other tunnels by
+        // name, since by type they're "other", like Thunderbolt Bridge, which
+        // sync should use. `isLocalNetwork` checks each accepted peer as a
+        // backstop.
+        parameters.prohibitedInterfaceTypes = [.cellular]
+        parameters.prohibitedInterfaces = tunnels
         return parameters
+    }
+
+    /// The tunnel interfaces on the current path, to keep sync off them.
+    private var tunnelInterfaces: [NWInterface] {
+        currentPath?.availableInterfaces.filter { Self.isTunnel($0.name) } ?? []
     }
 
     private static func service(for advertisement: SyncAdvertisement) -> NWListener.Service {
@@ -104,52 +157,20 @@ final class BonjourSyncTransport: SyncTransport, @unchecked Sendable {
                                   domain: nil, txtRecord: txt)
     }
 
+    /// Starts a session: the listener and browser follow once the path
+    /// monitor reports the first path.
     private func startOnQueue(_ advertisement: SyncAdvertisement, session: Int) {
         tearDown()
         self.session = session
+        reportedNetworkStatus = nil
         core.start(advertising: advertisement)
-
-        do {
-            let listener = try NWListener(using: Self.parameters())
-            listener.service = Self.service(for: advertisement)
-            listener.newConnectionHandler = { [weak self] connection in
-                guard let self, self.session == session else {
-                    connection.cancel()
-                    return
-                }
-                self.accept(connection)
-            }
-            listener.stateUpdateHandler = { [weak self] state in
-                guard let self, self.session == session else { return }
-                if case .failed(let error) = state {
-                    self.logger.error("Sync listener failed: \(error.localizedDescription, privacy: .public)")
-                    self.scheduleRestart(session: session)
-                }
-            }
-            listener.start(queue: queue)
-            self.listener = listener
-        } catch {
-            logger.error("Couldn't create sync listener: \(error.localizedDescription, privacy: .public)")
-            scheduleRestart(session: session)
-        }
-
-        let browseParameters = NWParameters()
-        browseParameters.includePeerToPeer = false
-        let browser = NWBrowser(for: .bonjourWithTXTRecord(type: Self.serviceType, domain: nil),
-                                using: browseParameters)
-        browser.browseResultsChangedHandler = { [weak self] results, _ in
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
             guard let self, self.session == session else { return }
-            self.handleBrowseResults(results)
+            self.pathUpdated(path)
         }
-        browser.stateUpdateHandler = { [weak self] state in
-            guard let self, self.session == session else { return }
-            if case .failed(let error) = state {
-                self.logger.error("Sync browser failed: \(error.localizedDescription, privacy: .public)")
-                self.scheduleRestart(session: session)
-            }
-        }
-        browser.start(queue: queue)
-        self.browser = browser
+        monitor.start(queue: queue)
+        pathMonitor = monitor
     }
 
     private func stopOnQueue(session: Int) {
@@ -158,6 +179,19 @@ final class BonjourSyncTransport: SyncTransport, @unchecked Sendable {
     }
 
     private func tearDown() {
+        tearDownStack()
+        pathMonitor?.cancel()
+        pathMonitor = nil
+        currentPath = nil
+        restartTimer?.cancel()
+        restartTimer = nil
+        restartPolicy.reset()
+        core.stop()
+    }
+
+    /// Cancels the listener and browser. Connections belong to the core.
+    private func tearDownStack() {
+        generation += 1
         listener?.cancel()
         listener = nil
         browser?.cancel()
@@ -165,14 +199,115 @@ final class BonjourSyncTransport: SyncTransport, @unchecked Sendable {
         dialWakeup?.cancel()
         dialWakeup = nil
         endpoints.removeAll()
-        core.stop()
     }
 
-    /// A failed listener or browser rebuilds the whole stack after a pause.
-    private func scheduleRestart(session: Int) {
-        queue.asyncAfter(deadline: .now() + 5) { [weak self] in
-            guard let self, self.session == session, let advertisement = self.core.advertisement else { return }
-            self.startOnQueue(advertisement, session: session)
+    private func buildStack() {
+        guard let advertisement = core.advertisement, currentPath != nil else { return }
+        let generation = self.generation
+
+        do {
+            let listener = try NWListener(using: Self.parameters(excluding: tunnelInterfaces))
+            listener.service = Self.service(for: advertisement)
+            listener.newConnectionHandler = { [weak self] connection in
+                guard let self, self.generation == generation else {
+                    connection.cancel()
+                    return
+                }
+                self.accept(connection)
+            }
+            listener.stateUpdateHandler = { [weak self] state in
+                guard let self, self.generation == generation else { return }
+                if case .failed(let error) = state {
+                    self.logger.error("Sync listener failed: \(error.localizedDescription, privacy: .public)")
+                    self.componentFailed()
+                }
+            }
+            listener.start(queue: queue)
+            self.listener = listener
+        } catch {
+            logger.error("Couldn't create sync listener: \(error.localizedDescription, privacy: .public)")
+            componentFailed()
+        }
+
+        let browseParameters = NWParameters()
+        browseParameters.includePeerToPeer = false
+        let browser = NWBrowser(for: .bonjourWithTXTRecord(type: Self.serviceType, domain: nil),
+                                using: browseParameters)
+        browser.browseResultsChangedHandler = { [weak self] results, _ in
+            guard let self, self.generation == generation else { return }
+            self.handleBrowseResults(results)
+        }
+        browser.stateUpdateHandler = { [weak self] state in
+            guard let self, self.generation == generation else { return }
+            self.browserStateChanged(state)
+        }
+        browser.start(queue: queue)
+        self.browser = browser
+    }
+
+    /// Rebuilds the listener, browser and connections. The core reports every
+    /// peer gone first; Bonjour finds them again and they're redialed.
+    private func restart() {
+        guard core.isRunning, currentPath != nil else { return }
+        logger.info("Restarting the sync transport")
+        core.restart()
+        tearDownStack()
+        buildStack()
+    }
+
+    // MARK: Restarts (queue)
+
+    private func pathUpdated(_ path: NWPath) {
+        let isFirst = currentPath == nil
+        currentPath = path
+        restartPolicy.pathUpdated(Self.restartPath(path), now: Self.now)
+        if isFirst { buildStack() }
+        scheduleRestart()
+    }
+
+    private func systemDidWake() {
+        guard core.isRunning else { return }
+        restartPolicy.systemDidWake(now: Self.now)
+        scheduleRestart()
+    }
+
+    private func componentFailed() {
+        restartPolicy.componentFailed(now: Self.now)
+        scheduleRestart()
+    }
+
+    private func scheduleRestart() {
+        restartTimer?.cancel()
+        restartTimer = nil
+        guard let deadline = restartPolicy.deadline else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            if self.restartPolicy.fire(now: Self.now) {
+                self.restart()
+            } else {
+                self.scheduleRestart()
+            }
+        }
+        restartTimer = work
+        queue.asyncAfter(deadline: .now() + max(0, deadline - Self.now), execute: work)
+    }
+
+    private static func restartPath(_ path: NWPath) -> SyncRestartPolicy.Path {
+        SyncRestartPolicy.Path(isSatisfied: path.status == .satisfied,
+                               interfaces: path.availableInterfaces.map(\.name))
+    }
+
+    private func browserStateChanged(_ state: NWBrowser.State) {
+        if let status = Self.networkStatus(for: state), status != reportedNetworkStatus {
+            reportedNetworkStatus = status
+            if status == .localNetworkDenied {
+                logger.error("Local network access is denied; sync can't find other Macs")
+            }
+            report(.networkStatus(status))
+        }
+        if case .failed(let error) = state {
+            logger.error("Sync browser failed: \(error.localizedDescription, privacy: .public)")
+            componentFailed()
         }
     }
 
@@ -210,7 +345,7 @@ final class BonjourSyncTransport: SyncTransport, @unchecked Sendable {
                 core.dialFailed(peer, now: now)
                 continue
             }
-            let channel = ConnectionChannel(NWConnection(to: endpoint, using: Self.parameters()))
+            let channel = ConnectionChannel(NWConnection(to: endpoint, using: Self.parameters(excluding: tunnelInterfaces)))
             core.outboundStarted(channel, to: peer, now: now)
             run(channel, outbound: true)
         }
@@ -241,9 +376,9 @@ final class BonjourSyncTransport: SyncTransport, @unchecked Sendable {
     }
 
     private func run(_ channel: ConnectionChannel, outbound: Bool) {
-        let session = self.session
+        let generation = self.generation
         channel.connection.stateUpdateHandler = { [weak self, weak channel] state in
-            guard let self, let channel, self.session == session else { return }
+            guard let self, let channel, self.generation == generation else { return }
             switch state {
             case .ready:
                 if outbound { self.core.outboundReady(channel, now: Self.now) }
@@ -328,6 +463,31 @@ extension BonjourSyncTransport {
             }
         }
         return seen
+    }
+}
+
+extension BonjourSyncTransport {
+    /// Whether the interface named `interfaceName` is a VPN or other tunnel
+    /// rather than a link to the local network (Wi-Fi `en0`, Ethernet `en5`,
+    /// Thunderbolt Bridge `bridge0`). Sync never listens or dials on one.
+    static func isTunnel(_ interfaceName: String) -> Bool {
+        tunnelInterfacePrefixes.contains { interfaceName.hasPrefix($0) }
+    }
+
+    /// What a browser state says about local network access, or nil if it
+    /// says nothing. On macOS 15 and later, a browser that isn't allowed on
+    /// the local network waits (or fails) with kDNSServiceErr_PolicyDenied;
+    /// once it's ready, browsing works.
+    static func networkStatus(for state: NWBrowser.State) -> SyncNetworkStatus? {
+        switch state {
+        case .ready:
+            return .ok
+        case .waiting(let error), .failed(let error):
+            if case .dns(let code) = error, code == policyDeniedError { return .localNetworkDenied }
+            return nil
+        default:
+            return nil
+        }
     }
 }
 

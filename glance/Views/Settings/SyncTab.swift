@@ -14,6 +14,12 @@ struct SyncTab: View {
             }
 
             if settings.syncEnabled {
+                if sync.networkStatus == .localNetworkDenied {
+                    Section {
+                        localNetworkDeniedHint
+                    }
+                }
+
                 Section("This Mac") {
                     TextField("Name", text: $settings.syncDeviceName,
                               prompt: Text(SyncDeviceName.computerName))
@@ -45,9 +51,11 @@ struct SyncTab: View {
                             Text("Looking for other Macs running glance…")
                                 .foregroundStyle(.secondary)
                         }
-                        Text("Turn on sync in glance on your other Macs too. If one still doesn't show up, make sure glance is allowed in System Settings → Privacy & Security → Local Network.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                        if sync.networkStatus != .localNetworkDenied {
+                            Text("Turn on sync in glance on your other Macs too. If one still doesn't show up, make sure glance is allowed in System Settings → Privacy & Security → Local Network.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     } else {
                         ForEach(sync.nearbyPeers) { peer in
                             nearbyRow(peer)
@@ -63,6 +71,23 @@ struct SyncTab: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    /// macOS 15 and later: glance is off in Privacy & Security → Local
+    /// Network, so it can't find or reach any other Mac.
+    private var localNetworkDeniedHint: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+            Text("glance isn't allowed to use the local network, so it can't find your other Macs. Allow it in System Settings → Privacy & Security → Local Network.")
+            Spacer()
+            Button("Open System Settings…") {
+                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork") {
+                    NSWorkspace.shared.open(url)
+                }
+            }
+        }
+        .font(.caption)
     }
 
     private func pairedRow(_ peer: SyncPeer) -> some View {
