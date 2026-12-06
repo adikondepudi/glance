@@ -11,7 +11,9 @@ import SystemConfiguration
 // - Within one protocol version, evolution is additive only: new message
 //   types decode as `.unknown` on older builds (and are ignored), new fields
 //   must be optional, and unknown JSON keys are ignored.
-// - Nothing on the wire is a wall-clock time. Countdowns are durations.
+// - Nothing on the wire is used as a wall-clock time. Countdowns are
+//   durations; the one timestamp, a break's `startedAt`, is only a
+//   tiebreak (see SyncBreakStart).
 
 // MARK: - Protocol version
 
@@ -200,6 +202,9 @@ enum SyncMessage: Equatable {
     case heartbeat(SyncHeartbeat)
     /// Sync turned off or app quitting: drop me now instead of timing out.
     case goodbye
+    /// A discrete transition, e.g. a break starting. Only sent to peers
+    /// whose hello lists the matching capability.
+    case event(SyncEvent)
     case unknown(type: String)
 
     var type: String {
@@ -207,13 +212,14 @@ enum SyncMessage: Equatable {
         case .hello: return "hello"
         case .heartbeat: return "heartbeat"
         case .goodbye: return "goodbye"
+        case .event: return "event"
         case .unknown(let type): return type
         }
     }
 }
 
 extension SyncMessage: Codable {
-    private enum CodingKeys: String, CodingKey { case type, hello, heartbeat }
+    private enum CodingKeys: String, CodingKey { case type, hello, heartbeat, event }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -222,6 +228,14 @@ extension SyncMessage: Codable {
         case "hello": self = .hello(try container.decode(SyncHello.self, forKey: .hello))
         case "heartbeat": self = .heartbeat(try container.decode(SyncHeartbeat.self, forKey: .heartbeat))
         case "goodbye": self = .goodbye
+        case "event":
+            // An event this build can't read (a newer shape) is ignored
+            // like an unknown type rather than failing the whole envelope.
+            if let event = try? container.decode(SyncEvent.self, forKey: .event) {
+                self = .event(event)
+            } else {
+                self = .unknown(type: type)
+            }
         default: self = .unknown(type: type)
         }
     }
@@ -232,6 +246,7 @@ extension SyncMessage: Codable {
         switch self {
         case .hello(let hello): try container.encode(hello, forKey: .hello)
         case .heartbeat(let heartbeat): try container.encode(heartbeat, forKey: .heartbeat)
+        case .event(let event): try container.encode(event, forKey: .event)
         case .goodbye, .unknown: break
         }
     }
@@ -245,7 +260,8 @@ struct SyncHello: Codable, Equatable {
     /// Oldest protocol version the sender can still speak.
     var minProtocolVersion: Int
     /// Optional features the sender supports, so later features can be
-    /// negotiated per peer without a protocol bump. M1 sends ["presence"].
+    /// negotiated per peer without a protocol bump. M1 sends ["presence"];
+    /// builds that mirror breaks add "breakMirror".
     var capabilities: [String]
 }
 

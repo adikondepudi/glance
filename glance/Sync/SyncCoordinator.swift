@@ -23,15 +23,17 @@ struct SyncPeer: Identifiable, Equatable {
     var countdown: SyncCountdown?
 }
 
-/// Runs sync for this Mac: presence only in this version. Keeps a table of
-/// nearby Macs, says hello on every connection, and sends each connected
-/// peer a heartbeat with this Mac's countdown every 2 s. It never changes
-/// break state: this Mac's countdown is only read, through the `countdown`
-/// closure handed in at init.
+/// Runs sync for this Mac. Keeps a table of nearby Macs, says hello on every
+/// connection, and sends each connected peer a heartbeat with this Mac's
+/// countdown every 2 s. The countdown is only read, through the `countdown`
+/// closure handed in at init. With `mirrorBreaks(...)`, breaks are also
+/// mirrored to and from other Macs (see `SyncBreakMirror`); that is the only
+/// way sync changes break state.
 ///
-/// Everything it depends on comes in through `init`, so tests can run
-/// several coordinators in one process over an in-memory transport and drive
-/// them with `syncTick()`, exactly like `BreakManager.tick()`.
+/// Everything it depends on comes in through `init` and `mirrorBreaks`, so
+/// tests can run several coordinators in one process over an in-memory
+/// transport and drive them with `syncTick()`, exactly like
+/// `BreakManager.tick()`.
 @MainActor
 final class SyncCoordinator: ObservableObject {
     static let heartbeatIntervalTicks = 2
@@ -57,6 +59,8 @@ final class SyncCoordinator: ObservableObject {
     private var timer: Timer?
     private var tickCount = 0
     private var records: [DeviceID: PeerRecord] = [:]
+    /// Break mirroring; nil until `mirrorBreaks(_:showsRemoteBreaks:now:)`.
+    private var breakMirror: SyncBreakMirror?
 
     private struct PeerRecord {
         let id: DeviceID
@@ -66,6 +70,8 @@ final class SyncCoordinator: ObservableObject {
         var isAdvertised = false
         var isConnected = false
         var helloReceived = false
+        /// From the peer's latest hello.
+        var capabilities: [String] = []
         var isIncompatible = false
         var wasOnline = false
         var lastHeardTick = 0
@@ -116,6 +122,7 @@ final class SyncCoordinator: ObservableObject {
         records.removeAll()
         isRunning = true
         transport.onEvent = { [weak self] event in self?.handle(event) }
+        breakMirror?.start(localID: id)
         transport.start(advertising: advertisement(for: id))
         if tickAutomatically {
             let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
@@ -136,6 +143,7 @@ final class SyncCoordinator: ObservableObject {
         }
         timer?.invalidate()
         timer = nil
+        breakMirror?.stop()
         transport.stop()
         transport.onEvent = nil
         records.removeAll()
@@ -150,6 +158,30 @@ final class SyncCoordinator: ObservableObject {
         transport.updateAdvertisement(advertisement(for: localID))
         for id in records.keys.sorted() where records[id]?.isConnected == true {
             send(.hello(makeHello()), to: id)
+        }
+    }
+
+    // MARK: - Break mirroring
+
+    /// Mirrors breaks between this Mac and other Macs that support it. Call
+    /// once, before `start()`, so the first hello advertises it.
+    func mirrorBreaks(_ breaks: BreakControlling,
+                      showsRemoteBreaks: @escaping () -> Bool,
+                      now: @escaping () -> Date = Date.init) {
+        guard breakMirror == nil else { return }
+        let mirror = SyncBreakMirror(breaks: breaks, showsRemoteBreaks: showsRemoteBreaks, now: now)
+        mirror.send = { [weak self] event, peer in self?.sendBreakEvent(event, to: peer) }
+        breakMirror = mirror
+        if isRunning, let localID { mirror.start(localID: localID) }
+    }
+
+    /// Break events go only to trusted Macs whose hello says they mirror
+    /// breaks; older builds never see them.
+    private func sendBreakEvent(_ event: SyncEvent, to peer: DeviceID?) {
+        let targets = peer.map { [$0] } ?? records.keys.sorted()
+        for id in targets where isTrusted(id)
+            && records[id]?.capabilities.contains(SyncBreakMirror.capability) == true {
+            send(.event(event), to: id)
         }
     }
 
@@ -235,6 +267,7 @@ final class SyncCoordinator: ObservableObject {
         case .hello(let hello):
             record.helloName = Self.cleaned(hello.name)
             record.appVersion = Self.cleaned(hello.appVersion)
+            record.capabilities = hello.capabilities
             record.helloReceived = true
             let remote = hello.minProtocolVersion...max(hello.minProtocolVersion, hello.protocolVersion)
             record.isIncompatible = SyncProtocol.negotiate(local: supportedVersions, remote: remote) == nil
@@ -256,6 +289,10 @@ final class SyncCoordinator: ObservableObject {
         case .goodbye:
             records[id] = nil
 
+        case .event(let event):
+            records[id] = record
+            if isTrusted(id) { breakMirror?.receive(event, from: id) }
+
         case .unknown:
             // Something newer than this build understands.
             records[id] = record
@@ -270,6 +307,11 @@ final class SyncCoordinator: ObservableObject {
         // M2: also require that `id` is a paired Mac on an authenticated
         // channel. Unpaired Macs get hello only, never heartbeats.
         return record.isConnected && record.helloReceived && !record.isIncompatible
+    }
+
+    /// Whether `peer` may change this Mac's break state.
+    private func isTrusted(_ peer: DeviceID) -> Bool {
+        receivesPresence(peer) // M2 replaces this
     }
 
     /// Creates a record for `id` if there's room. Returns whether one exists.
@@ -300,7 +342,7 @@ final class SyncCoordinator: ObservableObject {
         SyncHello(name: deviceName, appVersion: appVersion,
                   protocolVersion: supportedVersions.upperBound,
                   minProtocolVersion: supportedVersions.lowerBound,
-                  capabilities: Self.capabilities)
+                  capabilities: Self.capabilities + (breakMirror == nil ? [] : [SyncBreakMirror.capability]))
     }
 
     private func advertisement(for id: DeviceID) -> SyncAdvertisement {
