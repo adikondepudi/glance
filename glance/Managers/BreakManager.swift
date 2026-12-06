@@ -171,12 +171,21 @@ class BreakManager: ObservableObject {
 
     // MARK: - Work Timer
 
+    /// A fresh work countdown for the current timer mode, in seconds.
+    private var fullWorkIntervalSeconds: Int {
+        settings.timerMode == .pomodoro ? settings.pomodoroWorkMinutes * 60 : settings.shortBreakInterval * 60
+    }
+
+    /// The countdown to resume with after a manual or Smart Pause: the time
+    /// left when paused, at least the cooldown so a break doesn't fire right
+    /// away, and never more than a fresh interval. Timing changes only restart
+    /// a running countdown, so one shortened while paused applies here.
+    private func countdownAfterPause() -> Int {
+        min(max(secondsUntilBreak, settings.smartPauseCooldown), fullWorkIntervalSeconds)
+    }
+
     func resetWorkTimer() {
-        if settings.timerMode == .pomodoro {
-            secondsUntilBreak = settings.pomodoroWorkMinutes * 60
-        } else {
-            secondsUntilBreak = settings.shortBreakInterval * 60
-        }
+        secondsUntilBreak = fullWorkIntervalSeconds
         reminderShownForCurrentCountdown = false
         nextBreakDowngraded = false
 
@@ -685,8 +694,9 @@ class BreakManager: ObservableObject {
     }
 
     /// Resumes from a manual pause with the time that was remaining when
-    /// paused, floored at `smartPauseCooldown` — exactly the same "restore,
-    /// don't restart" behavior as `resumeFromSmartPause()`. `secondsUntilBreak`
+    /// paused, floored at `smartPauseCooldown` and capped at a fresh interval
+    /// (`countdownAfterPause()`) — exactly the same "restore, don't restart"
+    /// behavior as `resumeFromSmartPause()`. `secondsUntilBreak`
     /// is left untouched by `pauseByUser()`, so it still holds the countdown
     /// from the moment the user paused.
     ///
@@ -701,7 +711,7 @@ class BreakManager: ObservableObject {
         guard state == .paused else { return }
         pauseResumeTimer?.invalidate()
         pauseResumeTimer = nil
-        secondsUntilBreak = max(secondsUntilBreak, settings.smartPauseCooldown)
+        secondsUntilBreak = countdownAfterPause()
         rearmReminderIfBeyondLeadTime(for: secondsUntilBreak)
         state = .working
         NotificationCenter.default.post(name: .enteredWorkingState, object: nil)
@@ -763,7 +773,7 @@ class BreakManager: ObservableObject {
     func resumeFromSmartPause() {
         guard isSmartPaused else { return }
         wasSmartPaused = false
-        secondsUntilBreak = max(secondsUntilBreak, settings.smartPauseCooldown)
+        secondsUntilBreak = countdownAfterPause()
         rearmReminderIfBeyondLeadTime(for: secondsUntilBreak)
         state = .working
         startWorkTimer()

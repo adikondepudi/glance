@@ -1161,4 +1161,33 @@ final class BreakManagerTests: XCTestCase {
         XCTAssertEqual(firstDismiss?.isValid, false, "the first heads-up's auto-dismiss must not outlive it")
         XCTAssertEqual(bm.reminderDismissTimerForTesting?.isValid, true)
     }
+
+    /// Timing changes only restart a running countdown; while paused they
+    /// wait. Resuming must not bring back a remainder longer than the new
+    /// interval — for a manual pause or a Smart Pause.
+    func testResumeClampsTheRemainderToAShortenedInterval() {
+        settings.shortBreakInterval = 30
+        settings.smartPauseCooldown = 120
+        bm.resetForTesting()
+        for _ in 0..<60 { bm.tick() } // 1740s left
+
+        bm.pauseByUser()
+        settings.shortBreakInterval = 10
+        bm.resumeByUser()
+        XCTAssertEqual(bm.secondsUntilBreak, 600, "resume must not exceed the new 10-minute interval")
+
+        settings.shortBreakInterval = 30
+        bm.resetForTesting()
+        for _ in 0..<60 { bm.tick() }
+        bm.enterSmartPause(reason: "Meeting")
+        settings.shortBreakInterval = 10
+        bm.resumeFromSmartPause()
+        XCTAssertEqual(bm.secondsUntilBreak, 600, "Smart Pause resume must not exceed the new interval either")
+
+        // An unchanged interval still restores the exact remainder.
+        for _ in 0..<100 { bm.tick() }
+        bm.pauseByUser()
+        bm.resumeByUser()
+        XCTAssertEqual(bm.secondsUntilBreak, 500)
+    }
 }
