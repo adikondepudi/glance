@@ -143,6 +143,19 @@ final class SyncLinkCore {
     var preferredPeers: Set<DeviceID> = []
     private var links: [ObjectIdentifier: Link] = [:]
     private var activeByPeer: [DeviceID: ObjectIdentifier] = [:]
+    /// Pairings in progress, by peer, as seen from the cleartext pairing
+    /// messages going by (`isPairing`).
+    private var pairings: [DeviceID: PairingTrace] = [:]
+
+    /// A pairing nobody has sent anything for in this long is over: the
+    /// coordinator gives up on one after 60 seconds.
+    static let pairingIdleTimeout: TimeInterval = 70
+
+    private struct PairingTrace {
+        var lastActivity: TimeInterval
+        var sentConfirm = false
+        var receivedConfirm = false
+    }
 
     private final class Link {
         let channel: SyncChannel
@@ -190,6 +203,7 @@ final class SyncLinkCore {
         links.removeAll()
         activeByPeer.removeAll()
         advertisedPeers.removeAll()
+        pairings.removeAll()
         planner = nil
         advertisement = nil
         for link in open { link.channel.close() }
@@ -325,14 +339,41 @@ final class SyncLinkCore {
                 }
                 guard promote(link, as: envelope.sender) else { return }
             }
+            notePairing(envelope.payload, with: envelope.sender, sent: false, now: now)
             emit?(.received(envelope))
         }
     }
 
-    func send(_ envelope: SyncEnvelope, to peer: DeviceID) {
+    func send(_ envelope: SyncEnvelope, to peer: DeviceID, now: TimeInterval) {
         guard let key = activeByPeer[peer], let link = links[key],
               let frame = try? SyncFrameCodec.encode(envelope) else { return }
+        notePairing(envelope.payload, with: peer, sent: true, now: now)
         link.channel.write(frame)
+    }
+
+    // MARK: Pairing
+
+    /// Whether a pairing seems to be in progress with any peer, so the
+    /// transport should hold off a restart that would cut it short. A
+    /// pairing counts from its first message until a cancel, both
+    /// confirmations, the channel closing, or `pairingIdleTimeout` of
+    /// silence.
+    func isPairing(now: TimeInterval) -> Bool {
+        pairings.values.contains { now - $0.lastActivity < Self.pairingIdleTimeout }
+    }
+
+    private func notePairing(_ payload: SyncMessage, with peer: DeviceID, sent: Bool, now: TimeInterval) {
+        guard case .pairing(let step) = payload else { return }
+        if case .cancel = step {
+            pairings[peer] = nil
+            return
+        }
+        var trace = pairings[peer] ?? PairingTrace(lastActivity: now)
+        trace.lastActivity = now
+        if case .confirm = step {
+            if sent { trace.sentConfirm = true } else { trace.receivedConfirm = true }
+        }
+        pairings[peer] = trace.sentConfirm && trace.receivedConfirm ? nil : trace
     }
 
     /// The coordinator proved `peer` on its active channel (a sealed frame
@@ -376,6 +417,7 @@ final class SyncLinkCore {
             // The coordinator re-handshakes on the replacement channel.
             discard(existing)
             activeByPeer[peer] = nil
+            pairings[peer] = nil
             emit?(.disconnected(peer))
         }
         link.peer = peer
@@ -405,6 +447,7 @@ final class SyncLinkCore {
         guard let peer = link.peer else { return }
         if link.isActive {
             activeByPeer[peer] = nil
+            pairings[peer] = nil
             planner?.failed(peer, now: now)
             emit?(.disconnected(peer))
         } else if link.dialedByLocal {

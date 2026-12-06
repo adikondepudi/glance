@@ -8,11 +8,14 @@ import os.log
 /// length-prefixed JSON over plain TCP NWConnections. Peer-to-peer Wi-Fi
 /// (AWDL), cellular, and VPN and other tunnel interfaces are never used, so
 /// traffic stays on the network the Macs are joined to (Wi-Fi, Ethernet or
-/// Thunderbolt Bridge).
+/// Thunderbolt Bridge): every connection is checked when it comes up, before
+/// anything is said on it (`SyncInterfaceFilter.isLocalRoute`).
 ///
 /// Network.framework objects can go quietly dead across sleep and network
 /// changes, so the whole stack (listener, browser, connections) is rebuilt
-/// after the Mac wakes and when its interfaces change (`SyncRestartPolicy`).
+/// after the Mac wakes and when its local-network interfaces change
+/// (`SyncRestartPolicy`). If Bonjour renames this Mac's service, the
+/// listener alone is registered again (`SyncRenamePolicy`).
 ///
 /// All Network.framework work happens on one private serial queue; events
 /// hop to the main thread.
@@ -22,9 +25,6 @@ final class BonjourSyncTransport: SyncTransport, @unchecked Sendable {
     /// kDNSServiceErr_PolicyDenied: macOS refused local network access
     /// (Apple TN3179).
     static let policyDeniedError: Int32 = -65570
-    /// Interface name prefixes of VPN and other tunnels (`utun3`, `ipsec0`,
-    /// `ppp0`, `gif0`, `stf0`).
-    static let tunnelInterfacePrefixes = ["utun", "ipsec", "ppp", "gif", "stf"]
 
     /// Main thread only.
     var onEvent: (@MainActor (SyncTransportEvent) -> Void)?
@@ -41,14 +41,25 @@ final class BonjourSyncTransport: SyncTransport, @unchecked Sendable {
     /// Bumped whenever the listener and browser are torn down, so callbacks
     /// from old ones (and their connections) are ignored.
     private var generation = 0
+    /// Bumped whenever the listener is cancelled, with the rest or alone
+    /// (to register it again after a rename). Accepted connections outlive
+    /// their listener, so they go by `generation`.
+    private var listenerGeneration = 0
     private var listener: NWListener?
     private var browser: NWBrowser?
+    private var isListenerReady = false
+    private var isBrowserReady = false
     private var endpoints: [DeviceID: NWEndpoint] = [:]
     private var dialWakeup: DispatchWorkItem?
+    /// Builds the listener and browser a moment after a restart.
+    private var rebuildTimer: DispatchWorkItem?
+    /// Registers the listener again a while after Bonjour renamed it.
+    private var relistenTimer: DispatchWorkItem?
+    private var renamePolicy = SyncRenamePolicy()
     private var pathMonitor: NWPathMonitor?
     /// The latest network path; nil until the monitor reports the first one.
     /// The listener and browser wait for it, so they know which interfaces
-    /// are tunnels.
+    /// on it are tunnels.
     private var currentPath: NWPath?
     private var restartPolicy = SyncRestartPolicy()
     private var restartTimer: DispatchWorkItem?
@@ -88,7 +99,7 @@ final class BonjourSyncTransport: SyncTransport, @unchecked Sendable {
     }
 
     func send(_ envelope: SyncEnvelope, to peer: DeviceID) {
-        queue.async { self.core.send(envelope, to: peer) }
+        queue.async { self.core.send(envelope, to: peer, now: Self.now) }
     }
 
     func disconnect(_ peer: DeviceID) {
@@ -136,8 +147,9 @@ final class BonjourSyncTransport: SyncTransport, @unchecked Sendable {
         parameters.includePeerToPeer = false
         // The local network only: cellular by type, VPN and other tunnels by
         // name, since by type they're "other", like Thunderbolt Bridge, which
-        // sync should use. `isLocalNetwork` checks each accepted peer as a
-        // backstop.
+        // sync should use. Only tunnels on the current path can be named
+        // here (a split-tunnel VPN's isn't on it), so `isOnLocalNetwork`
+        // checks every connection once it's up.
         parameters.prohibitedInterfaceTypes = [.cellular]
         parameters.prohibitedInterfaces = tunnels
         return parameters
@@ -145,7 +157,7 @@ final class BonjourSyncTransport: SyncTransport, @unchecked Sendable {
 
     /// The tunnel interfaces on the current path, to keep sync off them.
     private var tunnelInterfaces: [NWInterface] {
-        currentPath?.availableInterfaces.filter { Self.isTunnel($0.name) } ?? []
+        currentPath?.availableInterfaces.filter { !SyncInterfaceFilter.isLocal($0.name) } ?? []
     }
 
     private static func service(for advertisement: SyncAdvertisement) -> NWListener.Service {
@@ -186,41 +198,71 @@ final class BonjourSyncTransport: SyncTransport, @unchecked Sendable {
         restartTimer?.cancel()
         restartTimer = nil
         restartPolicy.reset()
+        renamePolicy.reset()
         core.stop()
     }
 
     /// Cancels the listener and browser. Connections belong to the core.
     private func tearDownStack() {
         generation += 1
-        listener?.cancel()
-        listener = nil
+        cancelListener()
         browser?.cancel()
         browser = nil
+        isBrowserReady = false
         dialWakeup?.cancel()
         dialWakeup = nil
+        rebuildTimer?.cancel()
+        rebuildTimer = nil
         endpoints.removeAll()
     }
 
-    private func buildStack() {
-        guard let advertisement = core.advertisement, currentPath != nil else { return }
-        let generation = self.generation
+    private func cancelListener() {
+        listenerGeneration += 1
+        listener?.cancel()
+        listener = nil
+        isListenerReady = false
+        relistenTimer?.cancel()
+        relistenTimer = nil
+    }
 
+    private func buildStack() {
+        guard core.isRunning, currentPath != nil else { return }
+        startListener()
+        startBrowser()
+    }
+
+    private func startListener() {
+        guard let advertisement = core.advertisement else { return }
+        let generation = listenerGeneration
         do {
             let listener = try NWListener(using: Self.parameters(excluding: tunnelInterfaces))
             listener.service = Self.service(for: advertisement)
             listener.newConnectionHandler = { [weak self] connection in
-                guard let self, self.generation == generation else {
+                guard let self, self.listenerGeneration == generation else {
                     connection.cancel()
                     return
                 }
                 self.accept(connection)
             }
             listener.stateUpdateHandler = { [weak self] state in
-                guard let self, self.generation == generation else { return }
-                if case .failed(let error) = state {
+                guard let self, self.listenerGeneration == generation else { return }
+                switch state {
+                case .ready:
+                    self.isListenerReady = true
+                    self.componentReady()
+                case .failed(let error):
                     self.logger.error("Sync listener failed: \(error.localizedDescription, privacy: .public)")
+                    self.isListenerReady = false
                     self.componentFailed()
+                default:
+                    break
                 }
+            }
+            listener.serviceRegistrationUpdateHandler = { [weak self] change in
+                guard let self, self.listenerGeneration == generation,
+                      case .add(let endpoint) = change,
+                      case .service(let name, _, _, _) = endpoint else { return }
+                self.serviceRegistered(as: name)
             }
             listener.start(queue: queue)
             self.listener = listener
@@ -228,7 +270,10 @@ final class BonjourSyncTransport: SyncTransport, @unchecked Sendable {
             logger.error("Couldn't create sync listener: \(error.localizedDescription, privacy: .public)")
             componentFailed()
         }
+    }
 
+    private func startBrowser() {
+        let generation = self.generation
         let browseParameters = NWParameters()
         browseParameters.includePeerToPeer = false
         let browser = NWBrowser(for: .bonjourWithTXTRecord(type: Self.serviceType, domain: nil),
@@ -246,13 +291,43 @@ final class BonjourSyncTransport: SyncTransport, @unchecked Sendable {
     }
 
     /// Rebuilds the listener, browser and connections. The core reports every
-    /// peer gone first; Bonjour finds them again and they're redialed.
+    /// peer gone first; Bonjour finds them again and they're redialed. The
+    /// new listener and browser start a moment after the old ones are gone,
+    /// so Bonjour doesn't see the new registration clash with the old one.
     private func restart() {
         guard core.isRunning, currentPath != nil else { return }
         logger.info("Restarting the sync transport")
         core.restart()
         tearDownStack()
-        buildStack()
+        renamePolicy.reset()
+        let generation = self.generation
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.generation == generation else { return }
+            self.buildStack()
+        }
+        rebuildTimer = work
+        queue.asyncAfter(deadline: .now() + SyncRestartPolicy.rebuildDelay, execute: work)
+    }
+
+    /// Bonjour registered this Mac's service as `name`. If that isn't the
+    /// DeviceID (Bonjour renamed it, "<id> (2)", because the name was still
+    /// taken), other Macs ignore it: withdraw it and register again later.
+    private func serviceRegistered(as name: String) {
+        guard let localID = core.localID,
+              SyncRenamePolicy.isRenamed(name, expected: localID.rawValue) else { return }
+        guard let delay = renamePolicy.renamed() else {
+            logger.error("Bonjour keeps renaming this Mac's sync service; other Macs can't find it until the network changes")
+            return
+        }
+        logger.info("Bonjour renamed this Mac's sync service; registering it again in \(delay, privacy: .public) s")
+        cancelListener()
+        let generation = self.generation
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.generation == generation, self.listener == nil else { return }
+            self.startListener()
+        }
+        relistenTimer = work
+        queue.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     // MARK: Restarts (queue)
@@ -276,13 +351,19 @@ final class BonjourSyncTransport: SyncTransport, @unchecked Sendable {
         scheduleRestart()
     }
 
+    private func componentReady() {
+        guard isListenerReady, isBrowserReady else { return }
+        restartPolicy.componentsReady(now: Self.now)
+    }
+
     private func scheduleRestart() {
         restartTimer?.cancel()
         restartTimer = nil
         guard let deadline = restartPolicy.deadline else { return }
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            if self.restartPolicy.fire(now: Self.now) {
+            let now = Self.now
+            if self.restartPolicy.fire(now: now, isPairing: self.core.isPairing(now: now)) {
                 self.restart()
             } else {
                 self.scheduleRestart()
@@ -298,6 +379,12 @@ final class BonjourSyncTransport: SyncTransport, @unchecked Sendable {
     }
 
     private func browserStateChanged(_ state: NWBrowser.State) {
+        if case .ready = state {
+            isBrowserReady = true
+            componentReady()
+        } else {
+            isBrowserReady = false
+        }
         if let status = Self.networkStatus(for: state), status != reportedNetworkStatus {
             reportedNetworkStatus = status
             if status == .localNetworkDenied {
@@ -316,10 +403,21 @@ final class BonjourSyncTransport: SyncTransport, @unchecked Sendable {
     private func handleBrowseResults(_ results: Set<NWBrowser.Result>) {
         guard let localID = core.localID else { return }
         let candidates = results.compactMap { result -> SyncBrowseCandidate<NWEndpoint>? in
-            guard case .bonjour(let txt) = result.metadata else { return nil }
-            var instanceName: String?
-            if case .service(let name, _, _, _) = result.endpoint { instanceName = name }
-            return SyncBrowseCandidate(instanceName: instanceName, txt: txt.dictionary, endpoint: result.endpoint)
+            guard case .bonjour(let txt) = result.metadata,
+                  case .service(let name, let type, let domain, let interface) = result.endpoint else { return nil }
+            // Found over a tunnel: ignore it, or, if it was also found on the
+            // local network, dial it there.
+            let interfaces = (interface.map { [$0] } ?? []) + result.interfaces
+            let endpoint: NWEndpoint
+            switch SyncInterfaceFilter.browseRoute(interfaces: interfaces.map(\.name)) {
+            case .asFound:
+                endpoint = result.endpoint
+            case .viaInterface(let index):
+                endpoint = .service(name: name, type: type, domain: domain, interface: interfaces[index])
+            case .refused:
+                return nil
+            }
+            return SyncBrowseCandidate(instanceName: name, txt: txt.dictionary, endpoint: endpoint)
         }
         let seen = Self.select(candidates, localID: localID, current: endpoints)
 
@@ -381,6 +479,12 @@ final class BonjourSyncTransport: SyncTransport, @unchecked Sendable {
             guard let self, let channel, self.generation == generation else { return }
             switch state {
             case .ready:
+                guard self.isOnLocalNetwork(channel.connection) else {
+                    self.logger.info("Refused a sync connection that isn't on the local network")
+                    channel.close()
+                    self.connectionEnded(channel)
+                    return
+                }
                 if outbound { self.core.outboundReady(channel, now: Self.now) }
                 self.receive(on: channel)
             case .waiting, .failed:
@@ -416,6 +520,17 @@ final class BonjourSyncTransport: SyncTransport, @unchecked Sendable {
     private func connectionEnded(_ channel: ConnectionChannel) {
         core.channelClosed(channel, now: Self.now)
         scheduleDialWakeup()
+    }
+
+    /// Whether a ready connection runs over the local network rather than a
+    /// VPN or other tunnel, by its addresses and the interfaces they're on.
+    private func isOnLocalNetwork(_ connection: NWConnection) -> Bool {
+        let path = connection.currentPath
+        return SyncInterfaceFilter.isLocalRoute(
+            local: Self.address(of: path?.localEndpoint),
+            remote: Self.address(of: path?.remoteEndpoint ?? connection.endpoint),
+            pathInterface: path?.availableInterfaces.first?.name,
+            interfaces: Self.interfaceAddresses())
     }
 }
 
@@ -466,28 +581,7 @@ extension BonjourSyncTransport {
     }
 }
 
-/// A subnet this Mac is on: one interface's address and netmask, as bytes
-/// (4 for IPv4, 16 for IPv6).
-struct LocalSubnet: Equatable {
-    let address: [UInt8]
-    let mask: [UInt8]
-
-    /// Whether `bytes` is on this subnet. An empty mask matches nothing.
-    func contains(_ bytes: [UInt8]) -> Bool {
-        guard bytes.count == address.count, mask.count == address.count,
-              mask.contains(where: { $0 != 0 }) else { return false }
-        return zip(zip(bytes, address), mask).allSatisfy { pair, m in pair.0 & m == pair.1 & m }
-    }
-}
-
 extension BonjourSyncTransport {
-    /// Whether the interface named `interfaceName` is a VPN or other tunnel
-    /// rather than a link to the local network (Wi-Fi `en0`, Ethernet `en5`,
-    /// Thunderbolt Bridge `bridge0`). Sync never listens or dials on one.
-    static func isTunnel(_ interfaceName: String) -> Bool {
-        tunnelInterfacePrefixes.contains { interfaceName.hasPrefix($0) }
-    }
-
     /// What a browser state says about local network access, or nil if it
     /// says nothing. On macOS 15 and later, a browser that isn't allowed on
     /// the local network waits (or fails) with kDNSServiceErr_PolicyDenied;
@@ -506,57 +600,53 @@ extension BonjourSyncTransport {
 }
 
 extension BonjourSyncTransport {
-    /// Whether an inbound connection comes from the local network: IPv4
-    /// private (10/8, 172.16/12, 192.168/16) or link-local (169.254/16), IPv6
-    /// link-local (fe80::/10) or unique local (fc00::/7), including IPv4
-    /// addresses mapped into IPv6, or any address on one of `onLink`, the
-    /// subnets this Mac's own interfaces are on. That last part matters on
-    /// home networks with public IPv6, where Macs reach each other over their
-    /// global addresses. Anything else (a public address from elsewhere,
-    /// loopback, a name) is refused.
+    /// Whether `endpoint` is an address on the local network
+    /// (`SyncInterfaceFilter.isLocalNetwork`). Anything else (a public
+    /// address from elsewhere, loopback, a name, a Bonjour service) is
+    /// refused.
     static func isLocalNetwork(_ endpoint: NWEndpoint, onLink: [LocalSubnet] = []) -> Bool {
-        guard case .hostPort(let host, _) = endpoint else { return false }
+        guard let address = address(of: endpoint) else { return false }
+        return SyncInterfaceFilter.isLocalNetwork(address, onLink: onLink)
+    }
+
+    /// The IP address of a host-and-port endpoint, with the interface it's
+    /// scoped to; nil for anything else.
+    static func address(of endpoint: NWEndpoint?) -> SyncAddress? {
+        guard case .hostPort(let host, _)? = endpoint else { return nil }
         switch host {
         case .ipv4(let address):
-            let bytes = Array(address.rawValue)
-            return isLocalIPv4(bytes) || onLink.contains { $0.contains(bytes) }
+            return SyncAddress(bytes: Array(address.rawValue), scope: address.interface?.name)
         case .ipv6(let address):
-            let bytes = Array(address.rawValue)
-            guard bytes.count == 16 else { return false }
-            if bytes[0..<10].allSatisfy({ $0 == 0 }) && bytes[10] == 0xFF && bytes[11] == 0xFF {
-                let v4 = Array(bytes[12...])
-                return isLocalIPv4(v4) || onLink.contains { $0.contains(v4) }
-            }
-            if (bytes[0] == 0xFE && bytes[1] & 0xC0 == 0x80) || bytes[0] & 0xFE == 0xFC { return true }
-            return onLink.contains { $0.contains(bytes) }
+            return SyncAddress(bytes: Array(address.rawValue), scope: address.interface?.name)
         default:
-            return false
+            return nil
         }
     }
 
-    /// Interface name prefixes that aren't the local network: VPN and other
-    /// tunnels, and peer-to-peer Wi-Fi.
-    static let nonLocalInterfacePrefixes = ["utun", "ipsec", "ppp", "gif", "stf", "awdl", "llw"]
-
-    /// The subnets of this Mac's interfaces that are up, other than loopback,
-    /// tunnels and peer-to-peer Wi-Fi.
+    /// The subnets of this Mac's interfaces that are up and can carry sync.
     static func localSubnets() -> [LocalSubnet] {
+        SyncInterfaceFilter.localSubnets(interfaceAddresses())
+    }
+
+    /// Every IPv4 and IPv6 address of this Mac's interfaces.
+    static func interfaceAddresses() -> [SyncInterfaceAddress] {
         var head: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&head) == 0, let first = head else { return [] }
         defer { freeifaddrs(head) }
-        var subnets: [LocalSubnet] = []
+        var addresses: [SyncInterfaceAddress] = []
         for ifa in sequence(first: first, next: { $0.pointee.ifa_next }) {
-            let flags = Int32(ifa.pointee.ifa_flags)
-            guard flags & IFF_UP != 0, flags & IFF_LOOPBACK == 0,
-                  let addr = ifa.pointee.ifa_addr, let mask = ifa.pointee.ifa_netmask else { continue }
-            let name = String(cString: ifa.pointee.ifa_name)
-            guard !nonLocalInterfacePrefixes.contains(where: { name.hasPrefix($0) }) else { continue }
+            guard let addr = ifa.pointee.ifa_addr else { continue }
             let family = Int32(addr.pointee.sa_family)
             guard family == AF_INET || family == AF_INET6 else { continue }
-            subnets.append(LocalSubnet(address: addressBytes(addr, family: family),
-                                       mask: addressBytes(mask, family: family)))
+            let flags = Int32(ifa.pointee.ifa_flags)
+            addresses.append(SyncInterfaceAddress(
+                name: String(cString: ifa.pointee.ifa_name),
+                address: addressBytes(addr, family: family),
+                mask: ifa.pointee.ifa_netmask.map { addressBytes($0, family: family) } ?? [],
+                isUp: flags & IFF_UP != 0,
+                isLoopback: flags & IFF_LOOPBACK != 0))
         }
-        return subnets
+        return addresses
     }
 
     /// The address bytes in a sockaddr of `family`. Netmask sockaddrs can be
@@ -569,15 +659,6 @@ extension BonjourSyncTransport {
         let raw = UnsafeRawPointer(sa)
         return (0..<count).map { i in
             offset + i < length ? raw.load(fromByteOffset: offset + i, as: UInt8.self) : 0
-        }
-    }
-
-    private static func isLocalIPv4(_ bytes: [UInt8]) -> Bool {
-        guard bytes.count == 4 else { return false }
-        switch (bytes[0], bytes[1]) {
-        case (10, _), (192, 168), (169, 254): return true
-        case (172, let second): return (16...31).contains(second)
-        default: return false
         }
     }
 }

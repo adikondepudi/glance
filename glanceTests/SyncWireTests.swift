@@ -313,7 +313,7 @@ final class SyncWireTests: XCTestCase {
         XCTAssertTrue(old.isClosed)
         XCTAssertEqual(events(), [.disconnected(low), .connected(low), .received(SyncEnvelope(sender: low, payload: .hello(hello)))])
 
-        core.send(SyncEnvelope(sender: high, payload: .goodbye), to: low)
+        core.send(SyncEnvelope(sender: high, payload: .goodbye), to: low, now: 0)
         XCTAssertEqual(fresh.written.count, 1)
         XCTAssertEqual(old.written.count, 0)
     }
@@ -354,7 +354,7 @@ final class SyncWireTests: XCTestCase {
         XCTAssertTrue(spoof.isClosed)
         XCTAssertFalse(real.isClosed)
         XCTAssertEqual(events(), [], "the coordinator never sees it")
-        core.send(SyncEnvelope(sender: high, payload: .goodbye), to: low)
+        core.send(SyncEnvelope(sender: high, payload: .goodbye), to: low, now: 0)
         XCTAssertEqual(real.written.count, 1, "traffic stays on the authenticated channel")
 
         // Once the real channel is gone, a reconnect goes through as before.

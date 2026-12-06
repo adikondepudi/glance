@@ -114,15 +114,157 @@ final class SyncTransportRobustnessTests: XCTestCase {
                        "the first path after a reset is a new baseline")
     }
 
-    // MARK: - Interfaces
+    func testTunnelsComingAndGoingAreNoChange() {
+        var policy = SyncRestartPolicy()
+        policy.pathUpdated(wifi, now: 0)
+        for interfaces in [["en0", "lo0", "utun3"], ["utun4", "en0", "lo0", "utun3"], ["en0", "ipsec0", "feth2847"],
+                           ["en0", "ppp0", "gpd0", "nan0"], ["en0"]] {
+            XCTAssertFalse(policy.pathUpdated(Path(isSatisfied: true, interfaces: interfaces), now: 1), "\(interfaces)")
+        }
+        XCTAssertNil(policy.deadline)
+        XCTAssertTrue(policy.pathUpdated(Path(isSatisfied: true, interfaces: ["en0", "utun3", "bridge0"]), now: 2),
+                      "Thunderbolt Bridge coming up is a change")
+    }
 
-    func testTunnelsAreRefusedAndLocalLinksAllowed() {
-        for name in ["bridge0", "en0", "en1", "en5", "lo0"] {
-            XCTAssertFalse(BonjourSyncTransport.isTunnel(name), name)
+    func testRepeatedFailuresBackOffUpToFiveMinutes() {
+        var policy = SyncRestartPolicy()
+        policy.pathUpdated(wifi, now: 0)
+        var now: TimeInterval = 100
+        var delays: [TimeInterval] = []
+        for _ in 0..<9 {
+            policy.componentFailed(now: now)
+            let deadline = policy.deadline!
+            delays.append(deadline - now)
+            XCTAssertFalse(policy.fire(now: deadline - 0.1))
+            XCTAssertTrue(policy.fire(now: deadline))
+            now = deadline + 1  // the rebuilt listener fails again right away
         }
-        for name in ["utun0", "utun3", "ipsec0", "ppp0", "gif0", "stf0"] {
-            XCTAssertTrue(BonjourSyncTransport.isTunnel(name), name)
+        XCTAssertEqual(delays, [5, 10, 20, 40, 80, 160, 300, 300, 300])
+        XCTAssertEqual(policy.failureStreak, 9)
+    }
+
+    func testBackoffStartsOverOnceTheListenerAndBrowserStayUp() {
+        var policy = SyncRestartPolicy()
+        policy.pathUpdated(wifi, now: 0)
+        policy.componentFailed(now: 10)
+        XCTAssertTrue(policy.fire(now: 15))
+        policy.componentsReady(now: 16)
+        policy.componentFailed(now: 20)
+        XCTAssertEqual(policy.deadline, 30, "up only briefly: the streak goes on")
+        XCTAssertTrue(policy.fire(now: 30))
+
+        policy.componentsReady(now: 31)
+        policy.componentsReady(now: 60)
+        policy.componentFailed(now: 91)
+        XCTAssertEqual(policy.failureStreak, 1, "up for a minute: a new streak")
+        XCTAssertEqual(policy.deadline, 96)
+    }
+
+    func testResetForgetsTheFailureStreak() {
+        var policy = SyncRestartPolicy()
+        policy.componentFailed(now: 0)
+        policy.componentFailed(now: 1)
+        policy.reset()
+        XCTAssertEqual(policy.failureStreak, 0)
+        policy.componentFailed(now: 10)
+        XCTAssertEqual(policy.deadline, 15)
+    }
+
+    func testAPairingPutsOffARestartForAWhile() {
+        var policy = SyncRestartPolicy()
+        policy.pathUpdated(wifi, now: 0)
+        policy.pathUpdated(Path(isSatisfied: true, interfaces: ["en0", "en5"]), now: 10)
+        XCTAssertFalse(policy.fire(now: 12, isPairing: true))
+        XCTAssertEqual(policy.deadline, 17, "looked at again a few seconds later")
+        XCTAssertFalse(policy.fire(now: 17, isPairing: true))
+        XCTAssertTrue(policy.fire(now: 22, isPairing: false), "the pairing finished")
+        XCTAssertNil(policy.deadline)
+    }
+
+    func testAPairingCantPutOffARestartForever() {
+        var policy = SyncRestartPolicy()
+        policy.pathUpdated(wifi, now: 0)
+        policy.pathUpdated(Path(isSatisfied: false, interfaces: []), now: 10)
+        var now: TimeInterval = 12
+        var deferrals = 0
+        while !policy.fire(now: now, isPairing: true) {
+            deferrals += 1
+            now = policy.deadline!
+            XCTAssertLessThanOrEqual(now, 12 + SyncRestartPolicy.maxPairingDeferral)
         }
+        XCTAssertEqual(now, 12 + SyncRestartPolicy.maxPairingDeferral)
+        XCTAssertEqual(deferrals, 18)
+        XCTAssertNil(policy.deadline)
+    }
+
+    func testARestartAfterAWakeDoesntWaitForAPairing() {
+        var policy = SyncRestartPolicy()
+        policy.pathUpdated(wifi, now: 0)
+        policy.systemDidWake(now: 50)
+        XCTAssertTrue(policy.fire(now: 52, isPairing: true))
+        // The next restart, for a network change, waits again.
+        policy.pathUpdated(Path(isSatisfied: true, interfaces: ["en5"]), now: 60)
+        XCTAssertFalse(policy.fire(now: 62, isPairing: true))
+    }
+
+    // MARK: - Bonjour renames
+
+    func testRenamesAreRetriedABoundedNumberOfTimes() {
+        var policy = SyncRenamePolicy()
+        var delays: [TimeInterval] = []
+        while let delay = policy.renamed() { delays.append(delay) }
+        XCTAssertEqual(delays, [2, 5, 15, 30, 60])
+        XCTAssertNil(policy.renamed(), "given up until the transport restarts")
+        policy.reset()
+        XCTAssertEqual(policy.renamed(), 2)
+    }
+
+    func testRenamedServiceNamesAreRecognized() {
+        let id = idA.rawValue
+        XCTAssertFalse(SyncRenamePolicy.isRenamed(id, expected: id))
+        XCTAssertFalse(SyncRenamePolicy.isRenamed(id.uppercased(), expected: id))
+        XCTAssertTrue(SyncRenamePolicy.isRenamed("\(id) (2)", expected: id))
+        XCTAssertTrue(SyncRenamePolicy.isRenamed(idB.rawValue, expected: id))
+    }
+
+    // MARK: - Pairing in progress
+
+    func testPairingMessagesMarkAPairingInProgressUntilItEnds() throws {
+        let (core, channel) = connectedCore()
+        XCTAssertFalse(core.isPairing(now: 0))
+        core.send(envelope(idA, .pairing(.request(commitment: Data(repeating: 1, count: 32)))), to: idB, now: 10)
+        XCTAssertTrue(core.isPairing(now: 10))
+        core.received(try frame(envelope(idB, .pairing(.response(publicKey: Data([1]), nonce: Data([2]))))),
+                      on: channel, now: 20)
+        XCTAssertTrue(core.isPairing(now: 20 + SyncLinkCore.pairingIdleTimeout - 1), "the clock runs from the last message")
+        XCTAssertFalse(core.isPairing(now: 20 + SyncLinkCore.pairingIdleTimeout), "gone quiet")
+
+        core.send(envelope(idA, .pairing(.reveal(publicKey: Data([3]), nonce: Data([4])))), to: idB, now: 100)
+        core.send(envelope(idA, .pairing(.confirm(mac: Data([5])))), to: idB, now: 101)
+        XCTAssertTrue(core.isPairing(now: 101), "only this Mac has confirmed")
+        core.received(try frame(envelope(idB, .pairing(.confirm(mac: Data([6]))))), on: channel, now: 102)
+        XCTAssertFalse(core.isPairing(now: 102), "both confirmed: done")
+    }
+
+    func testACancelOrALostChannelEndsThePairing() throws {
+        let (core, channel) = connectedCore()
+        core.send(envelope(idA, .pairing(.request(commitment: Data(repeating: 1, count: 32)))), to: idB, now: 0)
+        core.received(try frame(envelope(idB, .pairing(.cancel))), on: channel, now: 1)
+        XCTAssertFalse(core.isPairing(now: 1), "declined")
+
+        core.send(envelope(idA, .pairing(.request(commitment: Data(repeating: 1, count: 32)))), to: idB, now: 2)
+        core.channelClosed(channel, now: 3)
+        XCTAssertFalse(core.isPairing(now: 3), "the channel went away")
+    }
+
+    func testOnlyPairingTrafficOnAnOpenChannelCounts() {
+        let (core, _) = connectedCore()
+        core.send(envelope(idA, .goodbye), to: idB, now: 0)
+        core.send(envelope(idA, .pairing(.request(commitment: Data(repeating: 1, count: 32)))), to: idC, now: 0)
+        XCTAssertFalse(core.isPairing(now: 0), "no channel to C")
+        core.send(envelope(idA, .pairing(.request(commitment: Data(repeating: 1, count: 32)))), to: idB, now: 1)
+        core.restart()
+        XCTAssertFalse(core.isPairing(now: 1), "a restart forgets it")
     }
 
     // MARK: - Local Network status
@@ -248,6 +390,27 @@ final class SyncTransportRobustnessTests: XCTestCase {
     }
 
     // MARK: - Helpers
+
+    /// A core for A with an open channel to B (A dials).
+    private func connectedCore() -> (SyncLinkCore, RecordingChannel) {
+        let core = SyncLinkCore()
+        core.start(advertising: SyncAdvertisement(deviceID: idA, name: "A", appVersion: "1"))
+        core.peerAdvertised(SyncAdvertisement(deviceID: idB, name: "B", appVersion: "1"), now: 0)
+        XCTAssertEqual(core.dueDials(now: 0), [idB])
+        let channel = RecordingChannel()
+        core.outboundStarted(channel, to: idB, now: 0)
+        core.outboundReady(channel, now: 0)
+        XCTAssertEqual(core.connectedPeers, [idB])
+        return (core, channel)
+    }
+
+    private func envelope(_ sender: DeviceID, _ message: SyncMessage) -> SyncEnvelope {
+        SyncEnvelope(sender: sender, payload: message)
+    }
+
+    private func frame(_ envelope: SyncEnvelope) throws -> Data {
+        try SyncFrameCodec.encode(envelope)
+    }
 
     private final class RecordingChannel: SyncChannel {
         var isClosed = false
