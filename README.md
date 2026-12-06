@@ -34,7 +34,7 @@ Glance runs as a menu bar app — look for the icon in the top-right of your scr
 
 **Movement Breaks** — Turn long breaks into a chance to get up and move, with prompts to walk, stretch, or refill your water. Verifies you actually stepped away using input idle time — no camera, no tracking, entirely on-device.
 
-**Wellness** — Optional blink and posture reminders via macOS notifications, plus up to five custom reminders (drink water, stretch, breathe, stand up, or your own) that wait while you're paused or on a break.
+**Wellness** — Optional blink and posture reminders via macOS notifications, plus up to five custom reminders (drink water, stretch, breathe, stand up, or your own). They wait while you're paused or on a break.
 
 **Customization** — Choose break backgrounds (gradients, solid colors, custom images), sounds, custom messages, and skip difficulty (casual, balanced, or hardcore). Option to lock screen on break or delay breaks while typing.
 

@@ -10,7 +10,7 @@ struct WellnessTab: View {
                 Toggle("Enable blink reminders", isOn: $settings.blinkReminderEnabled)
                     .onChange(of: settings.blinkReminderEnabled) {
                         Task { @MainActor in
-                            WellnessManager.shared.resetTimers()
+                            WellnessManager.shared.builtInRemindersDidChange()
                         }
                     }
 
@@ -28,7 +28,7 @@ struct WellnessTab: View {
                         .frame(width: 140)
                         .onChange(of: settings.blinkReminderInterval) {
                             Task { @MainActor in
-                                WellnessManager.shared.resetTimers()
+                                WellnessManager.shared.builtInRemindersDidChange()
                             }
                         }
                     }
@@ -43,7 +43,7 @@ struct WellnessTab: View {
                 Toggle("Enable posture reminders", isOn: $settings.postureReminderEnabled)
                     .onChange(of: settings.postureReminderEnabled) {
                         Task { @MainActor in
-                            WellnessManager.shared.resetTimers()
+                            WellnessManager.shared.builtInRemindersDidChange()
                         }
                     }
 
@@ -61,7 +61,7 @@ struct WellnessTab: View {
                         .frame(width: 140)
                         .onChange(of: settings.postureReminderInterval) {
                             Task { @MainActor in
-                                WellnessManager.shared.resetTimers()
+                                WellnessManager.shared.builtInRemindersDidChange()
                             }
                         }
                     }
@@ -76,7 +76,7 @@ struct WellnessTab: View {
 
             Section("After Breaks") {
                 Toggle("Reset wellness reminders after completing a break", isOn: $settings.resetWellnessAfterBreak)
-                Text("When enabled, blink and posture reminder timers restart after each break so you won't get a reminder right after resting.")
+                Text("When enabled, wellness reminder timers restart after each break so you won't get a reminder right after resting.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
