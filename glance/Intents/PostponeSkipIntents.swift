@@ -40,7 +40,10 @@ struct SkipBreakIntent: AppIntent {
         case .onBreak:
             let wasFinished = await MainActor.run { BreakManager.shared.isAwaitingBackToWork }
             await MainActor.run { BreakManager.shared.skipCurrentBreak() }
-            return .result(dialog: wasFinished ? "Back to work." : "Break ended early.")
+            if wasFinished {
+                return .result(dialog: "Back to work.")
+            }
+            return .result(dialog: "Break ended early.")
         default:
             throw GlanceIntentError.notInCountdown
         }
