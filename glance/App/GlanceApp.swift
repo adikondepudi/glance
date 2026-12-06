@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Combine
 
 @main
 struct GlanceApp: App {
@@ -9,6 +10,7 @@ struct GlanceApp: App {
         Settings {
             SettingsView()
                 .environmentObject(AppSettings.shared)
+                .environmentObject(appDelegate.sync)
         }
     }
 }
@@ -34,6 +36,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var appNapActivity: NSObjectProtocol?
     private var overlayMismatchTicks = 0
     private var screenChangeDebounceTimer: Timer?
+    private var syncSettingsObserver: AnyCancellable?
+
+    /// Sync with the user's other Macs. Created on first use; stays idle (no
+    /// network activity) until the user turns sync on.
+    private(set) lazy var sync: SyncCoordinator = makeSyncCoordinator()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Prevent App Nap from throttling our timers — the whole app is timers.
@@ -50,6 +57,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         windDown.start()
         setupGlobalShortcuts()
         migrateSoundSettings()
+        setupSync()
 
         // Onboarding (#11)
         if !settings.hasCompletedOnboarding {
@@ -58,7 +66,44 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        sync.stop()
         stats.saveNow()
+    }
+
+    // MARK: - Mac Sync
+
+    // The only place the sync code meets the real singletons: everything the
+    // coordinator needs is handed to it here.
+    private func makeSyncCoordinator() -> SyncCoordinator {
+        let breaks = breakManager
+        return SyncCoordinator(
+            transport: BonjourSyncTransport(),
+            deviceID: { SyncIdentity.deviceID() },
+            deviceName: SyncDeviceName.resolve(custom: settings.syncDeviceName),
+            appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "",
+            countdown: {
+                SyncCountdown(state: breaks.state,
+                              secondsUntilBreak: breaks.secondsUntilBreak,
+                              breakSecondsRemaining: breaks.currentBreakDuration - breaks.secondsIntoBreak)
+            }
+        )
+    }
+
+    private func setupSync() {
+        applySyncSettings()
+        syncSettingsObserver = settings.objectWillChange
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                // Defer to the next run loop so the new values are committed.
+                DispatchQueue.main.async {
+                    self?.applySyncSettings()
+                }
+            }
+    }
+
+    private func applySyncSettings() {
+        sync.setDeviceName(SyncDeviceName.resolve(custom: settings.syncDeviceName))
+        sync.setEnabled(settings.syncEnabled)
     }
 
     // MARK: - Sound Settings Migration
@@ -98,6 +143,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             rootView: MenuBarView()
                 .environmentObject(breakManager)
                 .environmentObject(AppSettings.shared)
+                .environmentObject(sync)
         )
 
         // Update menu bar timer (.common mode so it keeps firing while menus/popovers track)

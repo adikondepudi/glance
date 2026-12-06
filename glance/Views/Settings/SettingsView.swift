@@ -30,6 +30,11 @@ struct SettingsView: View {
                     Label("Schedule", systemImage: "calendar")
                 }
 
+            SyncTab()
+                .tabItem {
+                    Label("Sync", systemImage: "arrow.triangle.2.circlepath")
+                }
+
             WellnessTab()
                 .tabItem {
                     Label("Wellness", systemImage: "heart")

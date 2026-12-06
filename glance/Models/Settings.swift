@@ -264,6 +264,10 @@ class AppSettings: ObservableObject {
     @AppStorage("focusSyncStartShortcut") var focusSyncStartShortcut: String = "Glance Break Started"
     @AppStorage("focusSyncEndShortcut") var focusSyncEndShortcut: String = "Glance Break Ended"
 
+    // MARK: Mac Sync (other Macs on the local network; DeviceID lives under "syncDeviceID")
+    @AppStorage("syncEnabled") var syncEnabled: Bool = false
+    @AppStorage("syncDeviceName") var syncDeviceName: String = "" // empty = this Mac's computer name
+
     // MARK: Complex Settings (JSON-encoded in UserDefaults)
 
     var officeHours: OfficeHoursSchedule {
