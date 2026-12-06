@@ -4,6 +4,9 @@ import XCTest
 /// Two (or three) `SyncCoordinator`s in one process over the in-memory
 /// network. Every step is explicit: `pump()` delivers traffic, `syncTick()`
 /// is one second of sync time, `advance(by:)` moves the transport clock.
+/// Presence only flows between paired Macs, so most tests seed a pairing
+/// (in-memory stores, as if paired earlier); pairing itself is covered in
+/// SyncPairingTests.
 @MainActor
 final class SyncCoordinatorTests: XCTestCase {
     private let idA = DeviceID("00000000-0000-0000-0000-00000000000a")!  // lower: dials
@@ -13,6 +16,7 @@ final class SyncCoordinatorTests: XCTestCase {
     private var network: InMemorySyncNetwork!
     private var countdowns: [DeviceID: SyncCountdown] = [:]
     private var transports: [DeviceID: InMemorySyncTransport] = [:]
+    private var stores: [DeviceID: SyncTestStores] = [:]
 
     override func setUp() {
         super.setUp()
@@ -23,33 +27,41 @@ final class SyncCoordinatorTests: XCTestCase {
             idC: SyncCountdown(phase: .idle),
         ]
         transports = [:]
+        stores = [:]
     }
 
     override func tearDown() {
         network = nil
         transports = [:]
+        stores = [:]
         super.tearDown()
     }
 
     private func makeCoordinator(_ id: DeviceID, name: String,
-                                 versions: ClosedRange<Int> = SyncProtocol.supportedVersions) -> SyncCoordinator {
+                                 versions: ClosedRange<Int> = SyncProtocol.supportedVersions,
+                                 pairedWith others: [DeviceID] = []) -> SyncCoordinator {
         let transport = network.makeTransport()
         transports[id] = transport
+        let store = SyncTestStores()
+        for other in others { store.seedPairing(local: id, with: other) }
+        stores[id] = store
         return SyncCoordinator(
             transport: transport,
             deviceID: { id },
             deviceName: name,
             appVersion: "1.1.0",
             countdown: { [unowned self] in self.countdowns[id]! },
+            keyStore: store.keys,
+            pairedPeerStore: store.peers,
             supportedVersions: versions,
             tickAutomatically: false
         )
     }
 
-    /// A and B, started and connected.
+    /// A and B, paired, started and connected.
     private func connectedPair() -> (SyncCoordinator, SyncCoordinator) {
-        let a = makeCoordinator(idA, name: "MacBook Pro")
-        let b = makeCoordinator(idB, name: "Studio iMac")
+        let a = makeCoordinator(idA, name: "MacBook Pro", pairedWith: [idB])
+        let b = makeCoordinator(idB, name: "Studio iMac", pairedWith: [idA])
         a.start()
         b.start()
         network.pump()
@@ -67,11 +79,10 @@ final class SyncCoordinatorTests: XCTestCase {
         coordinator.peers.first { $0.id == id }
     }
 
+    /// Heartbeats `sender` sent `peer`, opened with their shared key.
     private func heartbeats(from sender: DeviceID, to peer: DeviceID) -> Int {
-        transports[sender]!.sent.filter {
-            if case .heartbeat = $0.envelope.payload { return $0.to == peer }
-            return false
-        }.count
+        XCTAssertEqual(transports[sender]!.cleartextHeartbeatCount(to: peer), 0, "presence is never sent in the clear")
+        return transports[sender]!.heartbeatCount(to: transports[peer]!, key: SyncTestStores.sharedKey(sender, peer))
     }
 
     // MARK: - Presence
@@ -80,15 +91,18 @@ final class SyncCoordinatorTests: XCTestCase {
         let (a, b) = connectedPair()
 
         XCTAssertEqual(a.peers, [SyncPeer(id: idB, name: "Studio iMac", appVersion: "1.1.0", status: .online,
-                                          countdown: SyncCountdown(phase: .working, secondsRemaining: 300))])
+                                          countdown: SyncCountdown(phase: .working, secondsRemaining: 300),
+                                          isPaired: true, pairedAt: SyncTestStores.seededPairedAt)])
+        XCTAssertTrue(a.isTrusted(idB))
+        XCTAssertTrue(b.isTrusted(idA))
         XCTAssertEqual(b.onlinePeers.map(\.name), ["MacBook Pro"])
         XCTAssertEqual(peer(idA, in: b)?.countdown, SyncCountdown(phase: .working, secondsRemaining: 1200))
     }
 
     func testOnlyTheLowerDeviceIDDials() {
         // Start order doesn't matter: B (higher) comes up first, A still dials.
-        let b = makeCoordinator(idB, name: "B")
-        let a = makeCoordinator(idA, name: "A")
+        let b = makeCoordinator(idB, name: "B", pairedWith: [idA])
+        let a = makeCoordinator(idA, name: "A", pairedWith: [idB])
         b.start()
         network.pump()
         a.start()
@@ -101,9 +115,9 @@ final class SyncCoordinatorTests: XCTestCase {
     }
 
     func testThreeMacsFormAFullMesh() {
-        let a = makeCoordinator(idA, name: "A")
-        let b = makeCoordinator(idB, name: "B")
-        let c = makeCoordinator(idC, name: "C")
+        let a = makeCoordinator(idA, name: "A", pairedWith: [idB, idC])
+        let b = makeCoordinator(idB, name: "B", pairedWith: [idA, idC])
+        let c = makeCoordinator(idC, name: "C", pairedWith: [idA, idB])
         [a, b, c].forEach { $0.start() }
         network.pump()
 
@@ -208,10 +222,12 @@ final class SyncCoordinatorTests: XCTestCase {
     func testStoppingSaysGoodbyeAndDisappearsAtOnce() {
         let (a, b) = connectedPair()
         b.stop()
-        XCTAssertTrue(transports[idB]!.sent.contains { $0.envelope.payload == .goodbye && $0.to == idA })
+        XCTAssertTrue(transports[idB]!.openedMessages(to: transports[idA]!, key: SyncTestStores.sharedKey(idA, idB))
+            .contains(.goodbye), "sealed goodbye")
         network.pump()
 
-        XCTAssertTrue(a.peers.isEmpty, "no 6-second wait")
+        XCTAssertEqual(peer(idB, in: a)?.status, .offline, "no 6-second wait; still listed as paired")
+        XCTAssertTrue(a.onlinePeers.isEmpty)
         XCTAssertTrue(b.peers.isEmpty)
         XCTAssertFalse(b.isRunning)
 
@@ -237,8 +253,8 @@ final class SyncCoordinatorTests: XCTestCase {
     // MARK: - Versions & unknown traffic
 
     func testIncompatibleMacIsFlaggedAndGetsNoCountdown() {
-        let a = makeCoordinator(idA, name: "A")
-        let b = makeCoordinator(idB, name: "B", versions: 2...2)
+        let a = makeCoordinator(idA, name: "A", pairedWith: [idB])
+        let b = makeCoordinator(idB, name: "B", versions: 2...2, pairedWith: [idA])
         a.start()
         b.start()
         network.pump()
@@ -254,7 +270,8 @@ final class SyncCoordinatorTests: XCTestCase {
 
     func testMessagesFromNewerBuildsAreIgnored() {
         let (a, b) = connectedPair()
-        transports[idB]!.send(SyncEnvelope(v: 2, sender: idB, payload: .unknown(type: "event")), to: idA)
+        // Newer message types travel sealed, like everything between paired Macs.
+        XCTAssertTrue(b.sendSecurely(.unknown(type: "event"), to: idA))
         network.pump()
         tick(a, b, times: SyncCoordinator.peerTimeoutTicks)
 
@@ -273,6 +290,8 @@ final class SyncCoordinatorTests: XCTestCase {
 
         let transport = network.makeTransport()
         transports[idA] = transport
+        let store = SyncTestStores()
+        store.seedPairing(local: idA, with: idB)
         let a = SyncCoordinator(
             transport: transport,
             deviceID: { self.idA },
@@ -282,12 +301,14 @@ final class SyncCoordinatorTests: XCTestCase {
                 SyncCountdown(state: bm.state, secondsUntilBreak: bm.secondsUntilBreak,
                               breakSecondsRemaining: bm.currentBreakDuration - bm.secondsIntoBreak)
             },
+            keyStore: store.keys,
+            pairedPeerStore: store.peers,
             tickAutomatically: false
         )
         a.start()
         tick(a, times: 10) // alone: zero peers
 
-        let b = makeCoordinator(idB, name: "Peer")
+        let b = makeCoordinator(idB, name: "Peer", pairedWith: [idA])
         countdowns[idB] = SyncCountdown(phase: .onBreak, secondsRemaining: 20, isLongBreak: true)
         b.start()
         network.pump()

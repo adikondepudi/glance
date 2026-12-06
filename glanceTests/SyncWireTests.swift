@@ -308,9 +308,9 @@ final class SyncWireTests: XCTestCase {
 
         let fresh = FakeChannel()
         core.inboundAccepted(fresh, now: 5)
-        core.received(try frame(SyncEnvelope(sender: low, payload: .goodbye)), on: fresh, now: 5)
+        core.received(try frame(SyncEnvelope(sender: low, payload: .hello(hello))), on: fresh, now: 5)
         XCTAssertTrue(old.isClosed)
-        XCTAssertEqual(events(), [.disconnected(low), .connected(low), .received(SyncEnvelope(sender: low, payload: .goodbye))])
+        XCTAssertEqual(events(), [.disconnected(low), .connected(low), .received(SyncEnvelope(sender: low, payload: .hello(hello)))])
 
         core.send(SyncEnvelope(sender: high, payload: .goodbye), to: low)
         XCTAssertEqual(fresh.written.count, 1)
@@ -336,6 +336,16 @@ final class SyncWireTests: XCTestCase {
         core.inboundAccepted(loop, now: 2)
         core.received(try frame(SyncEnvelope(sender: low, payload: .goodbye)), on: loop, now: 2)
         XCTAssertTrue(loop.isClosed)
+    }
+
+    func testCoreRequiresHelloAsTheFirstInboundFrame() throws {
+        let (core, events) = makeCore(high)
+        let channel = FakeChannel()
+        core.inboundAccepted(channel, now: 0)
+        core.received(try frame(SyncEnvelope(sender: low, payload: .goodbye)), on: channel, now: 0)
+        XCTAssertTrue(channel.isClosed)
+        XCTAssertEqual(events(), [], "never identified, so never connected")
+        XCTAssertEqual(core.openChannelCount, 0)
     }
 
     func testCoreDropsOversizedAndGarbageFrames() throws {

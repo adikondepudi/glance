@@ -309,6 +309,8 @@ struct MenuBarView: View {
             deviceID: { DeviceID(UUID()) },
             deviceName: "Preview Mac",
             appVersion: "",
-            countdown: { SyncCountdown(phase: .working, secondsRemaining: 600) }
+            countdown: { SyncCountdown(phase: .working, secondsRemaining: 600) },
+            keyStore: InMemorySyncKeyStore(),
+            pairedPeerStore: InMemoryPairedPeerStore()
         ))
 }

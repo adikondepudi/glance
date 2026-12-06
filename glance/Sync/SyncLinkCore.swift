@@ -282,9 +282,12 @@ final class SyncLinkCore {
                 drop(link, now: now)
                 return
             } else {
-                // The first frame on an accepted connection names its sender.
-                // M2: this is where the sender gets authenticated.
-                guard envelope.sender != localID else {
+                // The first frame on an accepted connection must be the
+                // sender's hello, which names it. The name is only a claim:
+                // a paired Mac proves it with the sealed hello that follows,
+                // and until then the coordinator shares nothing beyond hello
+                // and pairing (see the wire format in SyncModels.swift).
+                guard envelope.sender != localID, case .hello = envelope.payload else {
                     drop(link, now: now)
                     return
                 }
