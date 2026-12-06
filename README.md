@@ -42,7 +42,7 @@ Glance runs as a menu bar app — look for the icon in the top-right of your scr
 
 **Focus Sync** — Optionally sync breaks to an iOS/macOS Focus mode via Shortcuts, so every Apple device you own reflects break state. See [Sync breaks to your other devices](#sync-breaks-to-your-other-devices-focus) below.
 
-**Mac Sync** — Optionally see the break countdowns of your other Macs running glance on the same local network. Off by default; nothing leaves your network.
+**Mac Sync** — Optionally see the break countdowns of your other Macs running glance on the same local network. Pair each Mac once by comparing a 6-digit code; only paired Macs see each other, over an encrypted connection. Off by default; nothing leaves your network.
 
 **Keyboard Shortcuts** — `Cmd+Shift+B` to start a break, `Cmd+Shift+P` to pause/resume.
 

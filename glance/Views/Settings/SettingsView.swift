@@ -56,6 +56,7 @@ struct SettingsView: View {
                 }
         }
         .frame(width: 640, height: 500)
+        .syncPairingSheet()
         .environmentObject(settings)
     }
 }
