@@ -20,6 +20,13 @@ class BreakManager: ObservableObject {
 
     @Published var state: BreakState = .working {
         didSet {
+            // Leaving idle any way other than returnFromAway() (a pause, or a
+            // break or timer reset from the menu, a shortcut or an intent)
+            // still closes the idle stretch in the stats log.
+            if oldValue == .idle, state != .idle, awayStartedAt != nil {
+                awayStartedAt = nil
+                stats.recordIdleEnded()
+            }
             // Leaving a break by any route (back to work, pause, reset) ends
             // any wait on a finished one.
             if case .onBreak = state { return }

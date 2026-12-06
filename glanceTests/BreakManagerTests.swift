@@ -1190,4 +1190,40 @@ final class BreakManagerTests: XCTestCase {
         bm.resumeByUser()
         XCTAssertEqual(bm.secondsUntilBreak, 500)
     }
+
+    /// Every idle stretch the stats log opens must be closed, or the activity
+    /// chart shows idle until the next screen-time minute. Pausing or starting
+    /// a break while idle (from the menu or a shortcut before the 5s idle
+    /// check notices the user is back) used to leave it open.
+    func testLeavingIdleByPauseOrBreakClosesTheIdleStretch() {
+        settings.idleDetectionEnabled = true
+        settings.idleThresholdSeconds = 60
+        settings.shortBreakDuration = 20
+        bm.resetForTesting()
+        let idleTypes: Set<StatsEventType> = [.idleStarted, .idleEnded]
+
+        IdleDetector.idleTimeOverrideForTesting = 300
+        var mark = statsMark
+        bm.checkIdleForTesting()
+        XCTAssertEqual(bm.state, .idle)
+        bm.pauseByUser()
+        XCTAssertEqual(loggedEvents(since: mark, idleTypes), [.idleStarted, .idleEnded], "pausing from idle must close the idle stretch")
+
+        bm.resumeByUser()
+        mark = statsMark
+        bm.checkIdleForTesting()
+        XCTAssertEqual(bm.state, .idle)
+        bm.startBreakNow()
+        XCTAssertEqual(loggedEvents(since: mark, idleTypes), [.idleStarted, .idleEnded], "starting a break from idle must close the idle stretch")
+
+        // Coming back the normal way still logs exactly one end.
+        for _ in 0..<20 { bm.breakTick() }
+        mark = statsMark
+        bm.checkIdleForTesting()
+        XCTAssertEqual(bm.state, .idle)
+        IdleDetector.idleTimeOverrideForTesting = 0
+        bm.checkIdleForTesting()
+        XCTAssertEqual(bm.state, .working)
+        XCTAssertEqual(loggedEvents(since: mark, idleTypes), [.idleStarted, .idleEnded])
+    }
 }
