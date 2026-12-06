@@ -1,0 +1,369 @@
+import Foundation
+
+// Connection management shared by every SyncTransport. The Bonjour transport
+// wraps it around NWListener/NWBrowser/NWConnection; the test transport wraps
+// it around in-memory pipes. Keeping the dial rule, duplicate resolution,
+// framing and reconnect backoff here means tests exercise the same code the
+// app ships.
+
+// MARK: - Dial rule
+
+enum SyncDialRule {
+    /// When two Macs see each other, only the one with the lower DeviceID
+    /// dials; the higher one accepts. No duplicate-connection race to negotiate.
+    static func shouldDial(local: DeviceID, remote: DeviceID) -> Bool {
+        local < remote
+    }
+
+    /// Two channels to the same peer (a duplicate slipped through, or a
+    /// reconnect raced a dead channel). Keep the one dialed by the lower
+    /// DeviceID; if the same side dialed both, keep the newer, since the older
+    /// one is presumed dead. Both Macs reach the same answer.
+    static func keepsNewChannel(local: DeviceID, remote: DeviceID,
+                                existingDialedByLocal: Bool, newDialedByLocal: Bool) -> Bool {
+        if existingDialedByLocal == newDialedByLocal { return true }
+        return newDialedByLocal == shouldDial(local: local, remote: remote)
+    }
+}
+
+// MARK: - Dial planner
+
+/// Who to dial and when. Only tracks peers this Mac dials under the dial rule.
+/// Times are local monotonic seconds supplied by the caller, never wall clock.
+struct SyncDialPlanner {
+    /// Delays before retrying after the 1st, 2nd, 3rd, and every later failure.
+    static let backoff: [TimeInterval] = [1, 2, 5, 15]
+
+    static func retryDelay(afterFailures failures: Int) -> TimeInterval {
+        backoff[min(max(failures, 1), backoff.count) - 1]
+    }
+
+    enum State: Equatable {
+        case waiting(until: TimeInterval)
+        case dialing
+        case connected
+    }
+
+    struct Entry: Equatable {
+        var state: State
+        var failures = 0
+        var isAdvertised = true
+    }
+
+    let localID: DeviceID
+    private(set) var entries: [DeviceID: Entry] = [:]
+
+    init(localID: DeviceID) {
+        self.localID = localID
+    }
+
+    /// A newly advertised peer is dialed right away. Repeat sightings keep the
+    /// current schedule, so browse churn never resets the backoff.
+    mutating func advertised(_ peer: DeviceID, now: TimeInterval) {
+        if entries[peer] != nil {
+            entries[peer]?.isAdvertised = true
+            return
+        }
+        guard SyncDialRule.shouldDial(local: localID, remote: peer) else { return }
+        entries[peer] = Entry(state: .waiting(until: now))
+    }
+
+    /// No more retries for a peer that's gone; a live channel keeps running.
+    mutating func withdrawn(_ peer: DeviceID) {
+        guard let entry = entries[peer] else { return }
+        if case .waiting = entry.state {
+            entries[peer] = nil
+        } else {
+            entries[peer]?.isAdvertised = false
+        }
+    }
+
+    mutating func connected(_ peer: DeviceID) {
+        guard entries[peer] != nil else { return }
+        entries[peer]?.state = .connected
+        entries[peer]?.failures = 0
+    }
+
+    /// A dial attempt or a live channel failed: retry with backoff while the
+    /// peer is still advertised.
+    mutating func failed(_ peer: DeviceID, now: TimeInterval) {
+        guard var entry = entries[peer] else { return }
+        guard entry.isAdvertised else {
+            entries[peer] = nil
+            return
+        }
+        entry.failures += 1
+        entry.state = .waiting(until: now + Self.retryDelay(afterFailures: entry.failures))
+        entries[peer] = entry
+    }
+
+    /// Peers whose next attempt is due, now marked as dialing.
+    mutating func dueDials(now: TimeInterval) -> [DeviceID] {
+        let due = entries.compactMap { peer, entry -> DeviceID? in
+            if case .waiting(let until) = entry.state, until <= now { return peer }
+            return nil
+        }.sorted()
+        for peer in due { entries[peer]?.state = .dialing }
+        return due
+    }
+
+    var nextAttemptTime: TimeInterval? {
+        entries.values.compactMap { entry -> TimeInterval? in
+            if case .waiting(let until) = entry.state { return until }
+            return nil
+        }.min()
+    }
+}
+
+// MARK: - Link core
+
+/// Tracks discovered peers and open channels for one transport, turning raw
+/// channel activity into `SyncTransportEvent`s. Not thread-safe: the owning
+/// transport serializes every call (the Bonjour transport on its private
+/// queue, tests on the main thread).
+final class SyncLinkCore {
+    /// Accepted connections that haven't said who they are yet.
+    static let maxPendingInbound = 8
+    /// An accepted connection must send its first frame within this long.
+    static let identifyTimeout: TimeInterval = 10
+    /// Cap on advertised peers tracked, so a noisy network can't grow this
+    /// without bound.
+    static let maxAdvertisedPeers = 32
+
+    /// Called synchronously from inside the method that caused the event.
+    var emit: ((SyncTransportEvent) -> Void)?
+
+    private(set) var advertisement: SyncAdvertisement?
+    var localID: DeviceID? { advertisement?.deviceID }
+    var isRunning: Bool { advertisement != nil }
+    private(set) var planner: SyncDialPlanner?
+    private(set) var advertisedPeers: [DeviceID: SyncAdvertisement] = [:]
+    private var links: [ObjectIdentifier: Link] = [:]
+    private var activeByPeer: [DeviceID: ObjectIdentifier] = [:]
+
+    private final class Link {
+        let channel: SyncChannel
+        let dialedByLocal: Bool
+        let openedAt: TimeInterval
+        /// Known up front when dialing; learned from the first frame when accepting.
+        var peer: DeviceID?
+        /// Ready and identified: this is the channel envelopes go out on.
+        var isActive = false
+        var decoder = SyncFrameDecoder()
+
+        init(channel: SyncChannel, dialedByLocal: Bool, peer: DeviceID?, openedAt: TimeInterval) {
+            self.channel = channel
+            self.dialedByLocal = dialedByLocal
+            self.peer = peer
+            self.openedAt = openedAt
+        }
+    }
+
+    var connectedPeers: Set<DeviceID> { Set(activeByPeer.keys) }
+    var openChannelCount: Int { links.count }
+
+    func isOpen(_ channel: SyncChannel) -> Bool {
+        links[ObjectIdentifier(channel)] != nil
+    }
+
+    // MARK: Lifecycle
+
+    func start(advertising advertisement: SyncAdvertisement) {
+        stop()
+        self.advertisement = advertisement
+        planner = SyncDialPlanner(localID: advertisement.deviceID)
+    }
+
+    func updateAdvertisement(_ advertisement: SyncAdvertisement) {
+        guard self.advertisement?.deviceID == advertisement.deviceID else { return }
+        self.advertisement = advertisement
+    }
+
+    /// Closes every channel and forgets everything, without emitting events.
+    func stop() {
+        let open = links.values
+        links.removeAll()
+        activeByPeer.removeAll()
+        advertisedPeers.removeAll()
+        planner = nil
+        advertisement = nil
+        for link in open { link.channel.close() }
+    }
+
+    // MARK: Discovery
+
+    func peerAdvertised(_ peer: SyncAdvertisement, now: TimeInterval) {
+        guard let localID, peer.deviceID != localID else { return }
+        let previous = advertisedPeers[peer.deviceID]
+        guard previous != nil || advertisedPeers.count < Self.maxAdvertisedPeers else { return }
+        advertisedPeers[peer.deviceID] = peer
+        planner?.advertised(peer.deviceID, now: now)
+        if previous != peer { emit?(.peerDiscovered(peer)) }
+    }
+
+    func peerWithdrawn(_ peer: DeviceID) {
+        guard advertisedPeers.removeValue(forKey: peer) != nil else { return }
+        planner?.withdrawn(peer)
+        emit?(.peerLost(peer))
+    }
+
+    // MARK: Dialing
+
+    /// Peers to dial now. For each, the transport opens a channel and calls
+    /// `outboundStarted` (or `dialFailed` if it can't even try).
+    func dueDials(now: TimeInterval) -> [DeviceID] {
+        planner?.dueDials(now: now) ?? []
+    }
+
+    var nextDialTime: TimeInterval? { planner?.nextAttemptTime }
+
+    func dialFailed(_ peer: DeviceID, now: TimeInterval) {
+        planner?.failed(peer, now: now)
+    }
+
+    func outboundStarted(_ channel: SyncChannel, to peer: DeviceID, now: TimeInterval) {
+        guard isRunning else {
+            channel.close()
+            return
+        }
+        links[ObjectIdentifier(channel)] = Link(channel: channel, dialedByLocal: true, peer: peer, openedAt: now)
+    }
+
+    func outboundReady(_ channel: SyncChannel, now: TimeInterval) {
+        guard let link = links[ObjectIdentifier(channel)], link.dialedByLocal, !link.isActive,
+              let peer = link.peer else { return }
+        promote(link, as: peer)
+    }
+
+    // MARK: Accepting
+
+    func inboundAccepted(_ channel: SyncChannel, now: TimeInterval) {
+        let pending = links.values.filter { !$0.dialedByLocal && $0.peer == nil }.count
+        guard isRunning, pending < Self.maxPendingInbound else {
+            channel.close()
+            return
+        }
+        links[ObjectIdentifier(channel)] = Link(channel: channel, dialedByLocal: false, peer: nil, openedAt: now)
+    }
+
+    /// Closes accepted connections that never identified themselves.
+    func sweep(now: TimeInterval) {
+        for link in links.values where link.peer == nil && now - link.openedAt >= Self.identifyTimeout {
+            drop(link, now: now)
+        }
+    }
+
+    // MARK: Traffic
+
+    func received(_ data: Data, on channel: SyncChannel, now: TimeInterval) {
+        let key = ObjectIdentifier(channel)
+        guard let link = links[key] else { return }
+        let frames: [Data]
+        do {
+            frames = try link.decoder.append(data)
+        } catch {
+            drop(link, now: now)
+            return
+        }
+        for frame in frames {
+            // An earlier frame in this batch may have closed the channel.
+            guard links[key] === link else { return }
+            guard let envelope = try? SyncFrameCodec.decodeEnvelope(frame) else {
+                drop(link, now: now)
+                return
+            }
+            if link.isActive {
+                guard envelope.sender == link.peer else {
+                    drop(link, now: now)
+                    return
+                }
+            } else if link.dialedByLocal {
+                // Nothing should arrive before the dial completes.
+                drop(link, now: now)
+                return
+            } else {
+                // The first frame on an accepted connection names its sender.
+                // M2: this is where the sender gets authenticated.
+                guard envelope.sender != localID else {
+                    drop(link, now: now)
+                    return
+                }
+                guard promote(link, as: envelope.sender) else { return }
+            }
+            emit?(.received(envelope))
+        }
+    }
+
+    func send(_ envelope: SyncEnvelope, to peer: DeviceID) {
+        guard let key = activeByPeer[peer], let link = links[key],
+              let frame = try? SyncFrameCodec.encode(envelope) else { return }
+        link.channel.write(frame)
+    }
+
+    func disconnect(_ peer: DeviceID, now: TimeInterval) {
+        guard let key = activeByPeer[peer], let link = links[key] else { return }
+        drop(link, now: now)
+    }
+
+    /// The transport noticed a channel ended (failed, cancelled, EOF).
+    func channelClosed(_ channel: SyncChannel, now: TimeInterval) {
+        guard let link = links.removeValue(forKey: ObjectIdentifier(channel)) else { return }
+        didClose(link, now: now)
+    }
+
+    // MARK: Internals
+
+    /// Makes `link` the active channel to `peer`, applying the duplicate rule
+    /// against any channel already active. Returns false if `link` lost and
+    /// was closed.
+    @discardableResult
+    private func promote(_ link: Link, as peer: DeviceID) -> Bool {
+        guard let localID else { return false }
+        if let existingKey = activeByPeer[peer], let existing = links[existingKey], existing !== link {
+            let keepNew = SyncDialRule.keepsNewChannel(local: localID, remote: peer,
+                                                       existingDialedByLocal: existing.dialedByLocal,
+                                                       newDialedByLocal: link.dialedByLocal)
+            guard keepNew else {
+                discard(link)
+                planner?.connected(peer)
+                return false
+            }
+            // The coordinator re-handshakes on the replacement channel.
+            discard(existing)
+            activeByPeer[peer] = nil
+            emit?(.disconnected(peer))
+        }
+        link.peer = peer
+        link.isActive = true
+        activeByPeer[peer] = ObjectIdentifier(link.channel)
+        planner?.connected(peer)
+        emit?(.connected(peer))
+        return true
+    }
+
+    /// Closes a channel with no bookkeeping (its peer stays connected elsewhere).
+    private func discard(_ link: Link) {
+        links[ObjectIdentifier(link.channel)] = nil
+        link.channel.close()
+    }
+
+    /// Closes a channel and reports the loss.
+    private func drop(_ link: Link, now: TimeInterval) {
+        let key = ObjectIdentifier(link.channel)
+        guard links[key] === link else { return }
+        links[key] = nil
+        link.channel.close()
+        didClose(link, now: now)
+    }
+
+    private func didClose(_ link: Link, now: TimeInterval) {
+        guard let peer = link.peer else { return }
+        if link.isActive {
+            activeByPeer[peer] = nil
+            planner?.failed(peer, now: now)
+            emit?(.disconnected(peer))
+        } else if link.dialedByLocal {
+            planner?.failed(peer, now: now)
+        }
+    }
+}
