@@ -224,15 +224,14 @@ final class UpdateTests: XCTestCase {
 
     // MARK: Settings
 
-    /// Off for 1.3.0: users get the notice and one-click Update instead.
-    func testAutomaticInstallDefaultsOff() {
+    func testAutomaticInstallDefaultsOn() {
         let sandbox = UserDefaultsSandbox()
         sandbox.track(Self.settingsKeys)
         defer { sandbox.restoreAll() }
         UserDefaults.standard.removeObject(forKey: "installUpdatesAutomatically")
-        XCTAssertFalse(AppSettings.shared.installUpdatesAutomatically)
-        AppSettings.shared.installUpdatesAutomatically = true
-        XCTAssertEqual(UserDefaults.standard.object(forKey: "installUpdatesAutomatically") as? Bool, true)
+        XCTAssertTrue(AppSettings.shared.installUpdatesAutomatically)
+        AppSettings.shared.installUpdatesAutomatically = false
+        XCTAssertEqual(UserDefaults.standard.object(forKey: "installUpdatesAutomatically") as? Bool, false)
     }
 
     // MARK: Failed installs

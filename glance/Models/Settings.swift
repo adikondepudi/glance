@@ -308,8 +308,9 @@ class AppSettings: ObservableObject {
     @AppStorage("hasCompletedOnboarding") var hasCompletedOnboarding: Bool = false
     /// Download updates in the background and install them at a quiet moment
     /// or at quit (only copies signed with a Developer ID, in a writable
-    /// folder). Off by default: Glance shows the update and Update installs it.
-    @AppStorage("installUpdatesAutomatically") var installUpdatesAutomatically: Bool = false
+    /// folder). On by default; when off, Glance shows the update and Update
+    /// installs it.
+    @AppStorage("installUpdatesAutomatically") var installUpdatesAutomatically: Bool = true
     // askOnIdleReturn removed — idle always silently resets timer
 
     // MARK: Menu Bar Icon
