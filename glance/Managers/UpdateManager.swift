@@ -23,8 +23,11 @@ enum UpdateInstallState: Equatable {
 
 /// Checks GitHub for a newer release and installs it: on Update, or — with
 /// "Install updates automatically" (on by default) — in the background,
-/// swapping the app at a quiet moment, or as Glance starts if it quit with an
-/// update downloaded. Every install is watched: a new version that doesn't
+/// swapping the app at a quiet moment, or right after Glance starts if it quit
+/// with an update downloaded. Only the version the release feed offers in this
+/// session installs: a staged update the feed no longer offers (a newer
+/// release, or this one withdrawn) is deleted, and while the feed can't be
+/// reached nothing installs. Every install is watched: a new version that doesn't
 /// start is replaced by the previous one. Only a copy signed with a Developer
 /// ID, in a folder the user can write to, updates itself; anything else (or
 /// any failure) falls back to opening the release page. See `UpdateInstaller`
@@ -59,6 +62,20 @@ class UpdateManager: ObservableObject {
     private var bundleLock: BundleLock?
     /// This is the new version, not yet confirmed as started.
     private var awaitingConfirmation: PendingUpdateLaunch?
+    /// Work held until this new version confirms its launch.
+    private let afterConfirmation = LaunchConfirmationQueue()
+    /// The latest version the release feed returned at the last successful
+    /// check this session; nil before one. A staged update installs only if
+    /// it's exactly this version.
+    private var feedVersion: SemanticVersion?
+    /// A staged update from before the last quit installs as soon as the
+    /// first check after launch confirms it.
+    private var installAtLaunch = false
+    /// Asks the feed again while a staged update waits for its word.
+    private var feedRetryTimer: Timer?
+    /// The version whose staged copy went missing and was downloaded again
+    /// this session; a second time counts as a failed install.
+    private var redownloadedVersion: SemanticVersion?
     private var started = false
 
     private init() {
@@ -85,7 +102,9 @@ class UpdateManager: ObservableObject {
         if stagedOnDisk == nil { UpdateRecords.setStagedUpdate(nil, in: defaults) }
         let needed = [pending?.handshakePath, pending?.previousAppPath, stagedOnDisk?.workDirectory.path, bundleURL.path]
             .compactMap { $0 }
-        UpdateInstaller.removeTemporaryLeftovers(keeping: needed)
+        for directory in UpdateInstaller.leftoverDirectories {
+            UpdateInstaller.removeTemporaryLeftovers(keeping: needed, in: directory)
+        }
         // Holding the lock shared means no copy is swapping the bundle now.
         let siblings = UpdateRecords.siblingPaths(in: defaults)
         if locked && !siblings.isEmpty {
@@ -110,6 +129,14 @@ class UpdateManager: ObservableObject {
                 self?.checkForUpdates(silent: true)
             }
         }
+    }
+
+    /// Runs `work` once this launch is known to stay: at once, unless this is
+    /// a new version still confirming its launch — then after it confirms,
+    /// and never if the previous version is put back. For migrations that
+    /// change settings or stats the previous version would read.
+    func afterLaunchConfirmed(_ work: @escaping () -> Void) {
+        afterConfirmation.run(work)
     }
 
     /// Whether Update installs in place (true) or opens the release page.
@@ -141,14 +168,37 @@ class UpdateManager: ObservableObject {
 
     private func handleCheckResult(_ release: UpdateRelease?, silent: Bool,
                                    completion: ((UpdateCheckState) -> Void)?) {
+        // A staged update from before the last quit installs right after the
+        // first check, if that check confirms it.
+        let launchInstall = installAtLaunch
+        installAtLaunch = false
         guard let release else {
             checkState = silent ? .idle : .error
+            retryCheckWhileStagedUpdateWaits()
             completion?(.error)
             return
         }
+        feedVersion = release.version
+        feedRetryTimer?.invalidate()
+        feedRetryTimer = nil
         releaseURL = release.pageURL ?? UpdateFeed.fallbackReleasePage
 
+        // The feed decides what installs: a staged copy of any other version
+        // (a newer release, or this one withdrawn) goes. Mid-install, the
+        // update being installed is left alone.
+        if installState != .installing, let staged,
+           UpdateInstallTiming.stagedUpdateDecision(staged: staged.version, feedLatest: release.version) == .discard {
+            stopQuietMomentTimer()
+            discardStaged()
+            installState = .idle
+        }
+
         guard release.version > currentVersion else {
+            if installState != .installing {
+                // Nothing newer (any longer): nothing to offer.
+                latestRelease = nil
+                updateAvailable = false
+            }
             checkState = .upToDate
             completion?(.upToDate)
             // Auto-clear "up to date" message after 3 seconds
@@ -171,20 +221,35 @@ class UpdateManager: ObservableObject {
         updateAvailable = true
         checkState = .available(version: latestVersion)
 
-        // A newer release replaces one downloaded earlier.
-        if let staged, staged.version != release.version {
-            discardStaged()
+        // A failure this session gives way to a newer release, or to the same
+        // one once background installs may retry it (Update always retries).
+        let mayInstall = mayInstallAutomatically(release.version)
+        if case .failed = installState,
+           UpdateRetryPolicy.failureGivesWay(to: release.version, failed: failedVersion,
+                                             installsAutomatically: installsAutomatically,
+                                             mayInstallAutomatically: mayInstall) {
             installState = .idle
         }
-        // A newer release clears this session's failure. Background installs
-        // skip a version that failed recently (Update still retries it).
-        if case .failed = installState, release.version != failedVersion {
-            installState = .idle
-        }
-        if installsAutomatically && installState == .idle && mayInstallAutomatically(release.version) {
+        if installsAutomatically && installState == .idle && mayInstall {
             prepare()
+        } else if launchInstall && installsAutomatically && installState == .ready && staged?.version == release.version {
+            installStaged()
         }
         completion?(.available(version: latestVersion))
+    }
+
+    /// The feed couldn't be reached while a staged update waits for its word:
+    /// ask again in a quarter of an hour, not at the next six-hourly check.
+    private func retryCheckWhileStagedUpdateWaits() {
+        guard staged != nil, feedVersion == nil, feedRetryTimer == nil else { return }
+        let timer = Timer(timeInterval: 15 * 60, repeats: false) { [weak self] _ in
+            Task { @MainActor in
+                self?.feedRetryTimer = nil
+                self?.checkForUpdates(silent: true)
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        feedRetryTimer = timer
     }
 
     // MARK: Actions
@@ -243,9 +308,11 @@ class UpdateManager: ObservableObject {
         }
     }
 
-    /// An update downloaded and verified before Glance last quit: installs it
-    /// right away if automatic installs are on (falling back to the next quiet
-    /// moment if another account is running Glance), otherwise lets it go.
+    /// An update downloaded and verified before Glance last quit: with
+    /// automatic installs on, keeps it to install as soon as the first check
+    /// finds the feed still offers exactly this version (or, if that check
+    /// fails or another account is running Glance, at a quiet moment after a
+    /// check confirms it); otherwise lets it go. Never installs before a check.
     private func resumeStagedUpdate(_ update: StagedUpdate) {
         guard UpdateInstallTiming.installsStagedUpdateAtLaunch(
             update.version, currentVersion: currentVersion, installsAutomatically: installsAutomatically,
@@ -260,8 +327,8 @@ class UpdateManager: ObservableObject {
         attemptVersion = update.version
         latestVersion = update.version.description
         installState = .ready
-        installStaged()
-        if installState == .ready { startQuietMomentTimer() }
+        installAtLaunch = true
+        startQuietMomentTimer()
     }
 
     // MARK: Download, verify, install
@@ -308,6 +375,20 @@ class UpdateManager: ObservableObject {
 
     private func prepared(_ update: StagedUpdate) {
         prepareTask = nil
+        // The feed moved on while this downloaded: a newer release, or this
+        // one withdrawn.
+        guard UpdateInstallTiming.stagedUpdateDecision(staged: update.version, feedLatest: feedVersion) == .install else {
+            UpdateInstaller.removeWorkDirectory(update.workDirectory)
+            installState = .idle
+            if let release = latestRelease, release.version != update.version,
+               installWhenReady || (installsAutomatically && mayInstallAutomatically(release.version)) {
+                prepare()
+            } else {
+                installWhenReady = false
+                failureHandler = nil
+            }
+            return
+        }
         staged = update
         UpdateRecords.setStagedUpdate(update.record, in: .standard)
         installState = .ready
@@ -322,7 +403,10 @@ class UpdateManager: ObservableObject {
     /// watches the new version start, and quits. If anything fails first,
     /// nothing has changed and the user sees why.
     private func installStaged() {
-        guard !handedOff, let staged, let teamID else { return }
+        guard !handedOff, let staged, let teamID,
+              // Only the release the feed offers this session.
+              UpdateInstallTiming.stagedUpdateDecision(staged: staged.version, feedLatest: feedVersion) == .install
+        else { return }
         let lock = bundleLock ?? BundleLock(bundleURL: Bundle.main.bundleURL)
         bundleLock = lock
         guard lock.upgradeToExclusive() else {
@@ -363,6 +447,9 @@ class UpdateManager: ObservableObject {
                 // version is in place and confirms whenever it's next opened.
                 handedOff = true
                 NSApp.terminate(nil)
+            } catch is UpdateInstaller.StagedCopyUnusableError {
+                lock.lockShared()
+                downloadAgain(staged.version)
             } catch is UpdateInstaller.AppReplacedError {
                 // Nothing wrong with the update: this copy is just out of date.
                 lock.lockShared()
@@ -371,6 +458,22 @@ class UpdateManager: ObservableObject {
                 lock.lockShared()
                 fail(error as? UpdateFailure ?? .install)
             }
+        }
+    }
+
+    /// The staged copy went missing or got damaged before it could install:
+    /// download it again, without counting a failure — once per session; a
+    /// second time does count, as a failed install.
+    private func downloadAgain(_ version: SemanticVersion) {
+        guard redownloadedVersion != version else {
+            fail(.install)
+            return
+        }
+        redownloadedVersion = version
+        discardStaged()
+        installState = .idle
+        if installWhenReady || (installsAutomatically && mayInstallAutomatically(version)) {
+            prepare()
         }
     }
 
@@ -452,15 +555,20 @@ class UpdateManager: ObservableObject {
         case .newVersion:
             guard let pending else { return }
             awaitingConfirmation = pending
+            afterConfirmation.hold()
             // Confirm once this version has run for a little while, so a crash
             // right after launch still brings the previous version back.
             scheduleConfirmation(pending, after: UpdateInstaller.launchConfirmationDelay, reclaimRollback: false)
         case .restoredPrevious:
             guard let pending, let failed = SemanticVersion(pending.version) else { return }
-            UpdateInstaller.logger.error("\(failed.description, privacy: .public) didn't start; the previous version was put back")
+            // A version that couldn't even be opened is retried after a while;
+            // one that was opened and didn't start, only for a newer release.
+            let opened = UpdateInstaller.newVersionWasOpened(pending)
+            UpdateInstaller.logger.error("\(failed.description, privacy: .public) \(opened ? "didn't start" : "couldn't be opened", privacy: .public); the previous version was put back")
             UpdateInstaller.removePreviousCopy(pending)
             UpdateRecords.setPendingLaunch(nil, in: .standard)
-            UpdateRecords.setFailedUpdate(UpdateRetryPolicy.memoryAfterFailedLaunch(of: failed), in: .standard)
+            UpdateRecords.setFailedUpdate(UpdateRetryPolicy.memoryAfterRestore(of: failed, opened: opened, now: Date()),
+                                          in: .standard)
             failedVersion = failed
             installState = .failed(.install)
         }
@@ -478,6 +586,7 @@ class UpdateManager: ObservableObject {
         switch finishConfirmation(pending, reclaimRollback: reclaimRollback) {
         case .confirmed:
             awaitingConfirmation = nil
+            afterConfirmation.confirmed()
         case .waiting:
             // The helper gave up on this version and ran the previous one to
             // put itself back, which stops this copy. Still running after
@@ -486,6 +595,7 @@ class UpdateManager: ObservableObject {
             scheduleConfirmation(pending, after: UpdateInstaller.rollbackGrace, reclaimRollback: true)
         case .restored:
             awaitingConfirmation = nil
+            afterConfirmation.abandon()
             NSApp.terminate(nil)
         }
     }

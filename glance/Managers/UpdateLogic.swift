@@ -269,6 +269,24 @@ enum UpdateRetryPolicy {
         FailedUpdate(version: version.description, retryAfter: .distantFuture)
     }
 
+    /// What to remember once the previous version is back in place: a version
+    /// that was opened and didn't start is skipped for good (see
+    /// `memoryAfterFailedLaunch`); one that couldn't even be opened says
+    /// nothing about itself, so it waits `retryDelay` like a failed install.
+    static func memoryAfterRestore(of version: SemanticVersion, opened: Bool, now: Date) -> FailedUpdate {
+        opened ? memoryAfterFailedLaunch(of: version)
+            : FailedUpdate(version: version.description, retryAfter: now + retryDelay)
+    }
+
+    /// Whether a failure shown this session gives way when the feed offers
+    /// `release`: always for a different version; for the same one, once it
+    /// may install in the background again, so it's retried without waiting
+    /// for a relaunch.
+    static func failureGivesWay(to release: SemanticVersion, failed: SemanticVersion?,
+                                installsAutomatically: Bool, mayInstallAutomatically: Bool) -> Bool {
+        release != failed || (installsAutomatically && mayInstallAutomatically)
+    }
+
     /// Whether Glance may download and install `version` without being asked.
     static func mayInstallAutomatically(_ version: SemanticVersion, after failed: FailedUpdate?, now: Date) -> Bool {
         guard let failed, SemanticVersion(failed.version) == version else { return true }
@@ -296,8 +314,10 @@ struct PendingUpdateLaunch: Codable, Equatable {
     /// Where the app lives, and the hidden copy of the previous version next to it.
     let appPath: String
     let previousAppPath: String
-    /// A private temporary directory holding the launch handshake files (see
-    /// `UpdateInstaller.confirmLaunch`).
+    /// A private directory holding the launch handshake files (see
+    /// `UpdateInstaller.confirmLaunch`). Wherever the version being replaced
+    /// put it — `$TMPDIR` in development builds before 1.3.0, Glance's caches
+    /// folder from 1.3.0 — the new version uses this path as recorded.
     let handshakePath: String
 }
 
@@ -330,9 +350,9 @@ enum UpdateLaunchRole: Equatable {
     }
 }
 
-/// A verified update waiting in Glance's temporary folder, remembered so it
-/// can be installed the next time Glance starts. Only the version that wrote
-/// it acts on it; any other just lets it go.
+/// A verified update waiting in Glance's caches folder, remembered so it can
+/// be installed after Glance next starts. Only the version that wrote it acts
+/// on it; any other just lets it go.
 struct StagedUpdateRecord: Codable, Equatable {
     let version: String
     let appPath: String
@@ -405,6 +425,9 @@ struct InstallLocationFacts: Equatable {
     var bundleWritable: Bool
     var contentsWritable: Bool
     var parentWritable: Bool
+    /// The volume can swap two directories in one rename (`RENAME_SWAP`).
+    /// Unknown counts as yes: the swap itself then fails with nothing changed.
+    var supportsSwapRenaming: Bool = true
 }
 
 enum InstallEligibility: Equatable {
@@ -415,12 +438,15 @@ enum InstallEligibility: Equatable {
     case readOnlyVolume
     /// Replacing the app would need an administrator — we never ask.
     case notWritable
+    /// The volume can't swap the app atomically.
+    case noAtomicSwap
 
     static func evaluate(_ facts: InstallLocationFacts) -> InstallEligibility {
         guard facts.isDirectory, facts.bundlePath.hasSuffix(".app") else { return .notAnAppBundle }
         if facts.bundlePath.contains("/AppTranslocation/") { return .translocated }
         if facts.isOnReadOnlyVolume { return .readOnlyVolume }
         guard facts.bundleWritable, facts.contentsWritable, facts.parentWritable else { return .notWritable }
+        guard facts.supportsSwapRenaming else { return .noAtomicSwap }
         return .eligible
     }
 }
@@ -433,14 +459,33 @@ enum UpdateInstallTiming {
     /// Keep clear of the pre-break heads-up by this much more.
     static let breakMargin = 60
 
-    /// Whether an update downloaded and verified before Glance last quit
-    /// installs as Glance starts — watched for a failed launch like any other
-    /// install. Not while this copy is itself a new version that hasn't
+    /// Whether an update downloaded and verified before Glance last quit is
+    /// kept at launch, to install as soon as the release feed confirms it
+    /// (see `stagedUpdateDecision`) — watched for a failed launch like any
+    /// other install. Not while this copy is itself a new version that hasn't
     /// confirmed its launch yet.
     static func installsStagedUpdateAtLaunch(_ staged: SemanticVersion, currentVersion: SemanticVersion,
                                              installsAutomatically: Bool, mayInstallAutomatically: Bool,
                                              confirmingLaunch: Bool) -> Bool {
         installsAutomatically && mayInstallAutomatically && !confirmingLaunch && staged > currentVersion
+    }
+
+    enum StagedUpdateDecision: Equatable {
+        /// No check has reached the feed this session: keep it, don't install.
+        case wait
+        /// The feed's latest release is exactly this version.
+        case install
+        /// The feed offers another version — newer, or older because this one
+        /// was withdrawn: delete it.
+        case discard
+    }
+
+    /// The release feed decides whether a staged update may install: only
+    /// after a check this session returned exactly its version. `feedLatest`
+    /// is the latest version the last successful check returned, or nil.
+    static func stagedUpdateDecision(staged: SemanticVersion, feedLatest: SemanticVersion?) -> StagedUpdateDecision {
+        guard let feedLatest else { return .wait }
+        return feedLatest == staged ? .install : .discard
     }
 
     /// Whether a downloaded update may install (and relaunch Glance) now:
@@ -458,5 +503,74 @@ enum UpdateInstallTiming {
         case .reminding, .onBreak, .smartPaused, .paused:
             return false
         }
+    }
+}
+
+// MARK: - Compatibility
+
+/// Whether a build can run on this Mac, from its Info.plist and executable.
+/// Checked before the swap: a build this Mac can't run would be rolled back
+/// after a failed launch and skipped for good.
+enum UpdateCompatibility {
+    /// `minimumSystemVersion` is the build's `LSMinimumSystemVersion` (none
+    /// means no limit; one that can't be read refuses); `architectures` its
+    /// executable's CPU types; `machineArchitecture` this Mac's native one.
+    static func canRun(minimumSystemVersion: String?, architectures: [Int], on system: OperatingSystemVersion,
+                       machineArchitecture: Int) -> Bool {
+        guard architectures.contains(machineArchitecture) else { return false }
+        guard let minimumSystemVersion else { return true }
+        let parts = minimumSystemVersion.split(separator: ".", omittingEmptySubsequences: false)
+        guard (1...3).contains(parts.count) else { return false }
+        var numbers: [Int] = []
+        for part in parts {
+            guard !part.isEmpty, part.count <= 9, part.allSatisfy({ $0.isASCII && $0.isNumber }),
+                  let number = Int(part) else { return false }
+            numbers.append(number)
+        }
+        while numbers.count < 3 { numbers.append(0) }
+        return (numbers[0], numbers[1], numbers[2])
+            <= (system.majorVersion, system.minorVersion, system.patchVersion)
+    }
+
+    /// This Mac's native CPU type — arm64 on Apple silicon, even when this
+    /// copy runs under Rosetta.
+    static var machineArchitecture: Int {
+        var isARM: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        let found = sysctlbyname("hw.optional.arm64", &isARM, &size, nil, 0) == 0
+        return found && isARM == 1 ? NSBundleExecutableArchitectureARM64 : NSBundleExecutableArchitectureX86_64
+    }
+}
+
+// MARK: - After the launch is confirmed
+
+/// Work that waits until this launch of a new version is confirmed, such as
+/// settings migrations: if the previous version is put back, it must find its
+/// settings as it left them. Without an update to confirm, work runs at once.
+/// Used on the main thread only.
+final class LaunchConfirmationQueue {
+    /// nil once confirmed (or with nothing to confirm).
+    private var waiting: [() -> Void]?
+
+    /// This launch is a new version waiting to confirm.
+    func hold() {
+        if waiting == nil { waiting = [] }
+    }
+
+    func run(_ work: @escaping () -> Void) {
+        if waiting != nil { waiting?.append(work) } else { work() }
+    }
+
+    /// Confirmed: run what waited.
+    func confirmed() {
+        let work = waiting ?? []
+        waiting = nil
+        work.forEach { $0() }
+    }
+
+    /// The previous version is being put back: this copy quits, and what
+    /// waited never runs.
+    func abandon() {
+        if waiting != nil { waiting = [] }
     }
 }
