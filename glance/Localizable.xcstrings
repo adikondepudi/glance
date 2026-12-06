@@ -245,42 +245,42 @@
         }
       }
     },
-    "Glance installs updates when you step away or quit, never during a break." : {
+    "Glance installs updates when you step away or the next time it starts, never during a break." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Glance installiert Updates, wenn du kurz weg bist oder die App beendest – nie während einer Pause."
+            "value" : "Glance installiert Updates, wenn du kurz weg bist oder beim nächsten Start – nie während einer Pause."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Glance instala las actualizaciones cuando te alejas o cierras la app, nunca durante un descanso."
+            "value" : "Glance instala las actualizaciones cuando te alejas o la próxima vez que se abre, nunca durante un descanso."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Glance installe les mises à jour quand vous vous absentez ou quittez l'app, jamais pendant une pause."
+            "value" : "Glance installe les mises à jour quand vous vous absentez ou à son prochain démarrage, jamais pendant une pause."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Glanceは、離席中または終了時にアップデートをインストールします。休憩中にはインストールしません。"
+            "value" : "Glanceは、離席中または次回の起動時にアップデートをインストールします。休憩中にはインストールしません。"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O Glance instala atualizações quando você se ausenta ou encerra o app, nunca durante um intervalo."
+            "value" : "O Glance instala atualizações quando você se ausenta ou na próxima vez que ele é aberto, nunca durante um intervalo."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Glance 会在你离开或退出时安装更新，绝不会在休息期间安装。"
+            "value" : "Glance 会在你离开时或下次启动时安装更新，绝不会在休息期间安装。"
           }
         }
       }

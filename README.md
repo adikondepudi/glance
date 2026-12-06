@@ -49,7 +49,7 @@ Glance runs as a menu bar app — look for the icon in the top-right of your scr
 
 **Keyboard Shortcuts** — `Cmd+Shift+B` to start a break, `Cmd+Shift+P` to pause/resume.
 
-**Updates** — Installs updates on its own when you step away or quit, never during a break, or in one click from the menu. Only installs updates signed by the Glance developer.
+**Updates** — Installs updates on its own when you step away or the next time Glance starts, never during a break, or in one click from the menu. Only installs updates signed by the Glance developer.
 
 **Lightweight** — About 20 MB of memory and under 0.1% of one CPU core while idle (measured on an M1 Pro, macOS 27).
 
@@ -77,7 +77,7 @@ Glance never sets Focus directly and never blocks anything on this working — i
 
 Glance asks GitHub for the latest release when it starts and every six hours. Checking for and downloading updates is the only time Glance connects to the internet. When a new version is out, the Glance menu shows it with an **Update** button: one click downloads the update, installs it and reopens Glance. Your settings and stats are kept.
 
-Glance also downloads new versions in the background and installs them when you step away from your Mac or quit Glance, never during a break. To install updates only when you click **Update**, turn off **Install updates automatically** in Settings → General.
+Glance also downloads new versions in the background and installs them when you step away from your Mac, never during a break. If you quit Glance before then, it installs the update the next time it starts. If a new version doesn't start properly, Glance puts the previous one back. To install updates only when you click **Update**, turn off **Install updates automatically** in Settings → General.
 
 Glance only installs an update signed by the Glance developer. A copy that can't update itself, such as one you built yourself or one in a folder you can't write to, opens the release page instead so you can download the new version.
 

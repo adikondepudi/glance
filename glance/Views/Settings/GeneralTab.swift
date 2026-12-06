@@ -171,7 +171,7 @@ struct GeneralTab: View {
                         if !updateManager.canInstallInPlace {
                             Text("This copy of Glance can't update itself, so updates open the release page.")
                         } else if settings.installUpdatesAutomatically {
-                            Text("Glance installs updates when you step away or quit, never during a break.")
+                            Text("Glance installs updates when you step away or the next time it starts, never during a break.")
                         } else {
                             Text("Glance lets you know when an update is available.")
                         }
