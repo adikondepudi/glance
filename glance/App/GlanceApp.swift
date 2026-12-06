@@ -3,7 +3,17 @@ import UserNotifications
 import AppKit
 import Combine
 
+/// The entry point. The previous version, run only to put itself back after
+/// an update that didn't start, does that and exits before anything else —
+/// break timers, stats, the menu bar — starts.
 @main
+enum GlanceMain {
+    static func main() {
+        UpdateManager.restorePreviousVersionIfAsked()
+        GlanceApp.main()
+    }
+}
+
 struct GlanceApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
 
@@ -46,10 +56,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) lazy var sync: SyncCoordinator = makeSyncCoordinator()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // The previous version, opened only to put itself back after an
-        // update that didn't start: does that and exits, before any UI.
-        UpdateManager.restorePreviousVersionIfAsked()
-
         // Prevent App Nap from throttling our timers — the whole app is timers.
         // Does not prevent the system from sleeping.
         appNapActivity = ProcessInfo.processInfo.beginActivity(

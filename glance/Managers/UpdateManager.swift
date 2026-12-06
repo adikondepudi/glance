@@ -15,18 +15,20 @@ enum UpdateInstallState: Equatable {
     /// `fraction` is nil until the first bytes arrive.
     case downloading(fraction: Double?)
     case verifying
-    /// Verified and waiting: for a quiet moment, for quit, or for Install Now.
+    /// Verified and waiting: for a quiet moment, the next launch, or Install Now.
     case ready
     case installing
     case failed(UpdateFailure)
 }
 
 /// Checks GitHub for a newer release and installs it: on Update, or — with
-/// "Install updates automatically" (off by default) — in the background,
-/// swapping the app at a quiet moment or at quit. Only a copy signed with a
-/// Developer ID, in a folder the user can write to, updates itself; anything
-/// else (or any failure) falls back to opening the release page. See
-/// `UpdateInstaller` for how the swap, launch confirmation and rollback work.
+/// "Install updates automatically" (on by default) — in the background,
+/// swapping the app at a quiet moment, or as Glance starts if it quit with an
+/// update downloaded. Every install is watched: a new version that doesn't
+/// start is replaced by the previous one. Only a copy signed with a Developer
+/// ID, in a folder the user can write to, updates itself; anything else (or
+/// any failure) falls back to opening the release page. See `UpdateInstaller`
+/// for how the swap, launch confirmation and rollback work.
 @MainActor
 class UpdateManager: ObservableObject {
     static let shared = UpdateManager()
@@ -48,7 +50,6 @@ class UpdateManager: ObservableObject {
     private var installWhenReady = false
     private var failureHandler: ((UpdateFailure) -> Void)?
     private var handedOff = false
-    private var systemIsPoweringOff = false
     /// The version being downloaded or installed.
     private var attemptVersion: SemanticVersion?
     /// The version that failed this session; shown as failed until a newer
@@ -73,21 +74,31 @@ class UpdateManager: ObservableObject {
         // Nothing from the test host: it shares the temporary folder and
         // defaults with an installed Glance, and must not check or clean up.
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
-        let pending = UpdateRecords.pendingLaunch(in: .standard)
-        UpdateInstaller.removeLeftovers(near: Bundle.main.bundleURL, keeping: pending)
-        let lock = BundleLock(bundleURL: Bundle.main.bundleURL)
-        lock.lockShared()
+        let defaults = UserDefaults.standard
+        let bundleURL = Bundle.main.bundleURL
+        let pending = UpdateRecords.pendingLaunch(in: defaults)
+        let lock = BundleLock(bundleURL: bundleURL)
+        let locked = lock.lockShared()
         bundleLock = lock
+
+        let stagedOnDisk = UpdateRecords.stagedUpdate(in: defaults).flatMap { UpdateInstaller.stagedUpdate(from: $0) }
+        if stagedOnDisk == nil { UpdateRecords.setStagedUpdate(nil, in: defaults) }
+        let needed = [pending?.handshakePath, pending?.previousAppPath, stagedOnDisk?.workDirectory.path, bundleURL.path]
+            .compactMap { $0 }
+        UpdateInstaller.removeTemporaryLeftovers(keeping: needed)
+        // Holding the lock shared means no copy is swapping the bundle now.
+        let siblings = UpdateRecords.siblingPaths(in: defaults)
+        if locked && !siblings.isEmpty {
+            let remaining = UpdateInstaller.removeSiblingLeftovers(siblings, of: bundleURL, keeping: needed)
+            UpdateRecords.setSiblingPaths(remaining, in: defaults)
+        }
+
         handleLaunchAfterUpdate(pending)
-        if let failed = UpdateRecords.failedUpdate(in: .standard),
+        if let failed = UpdateRecords.failedUpdate(in: defaults),
            SemanticVersion(failed.version).map({ $0 <= currentVersion }) ?? true {
-            UpdateRecords.setFailedUpdate(nil, in: .standard)
+            UpdateRecords.setFailedUpdate(nil, in: defaults)
         }
-        NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.willPowerOffNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.systemIsPoweringOff = true }
-        }
+        if let stagedOnDisk { resumeStagedUpdate(stagedOnDisk) }
 
         // Check on launch after a short delay
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
@@ -221,30 +232,36 @@ class UpdateManager: ObservableObject {
         }
     }
 
-    /// At quit, swaps in a downloaded update without relaunching — unless the
-    /// Mac is shutting down or logging out, or another account is running
-    /// Glance from this copy. The new version confirms when it next starts.
+    /// Quitting never installs: an update downloaded by now stays on disk and
+    /// installs the next time Glance starts (see `resumeStagedUpdate`), where
+    /// the helper can watch the new version start.
     func applicationWillTerminate() {
         // Quitting normally counts as having started.
         if let pending = awaitingConfirmation {
             awaitingConfirmation = nil
-            _ = finishConfirmation(pending)
+            _ = finishConfirmation(pending, reclaimRollback: false)
         }
-        guard !handedOff, !systemIsPoweringOff, installsAutomatically, installState == .ready,
-              let staged, let teamID else { return }
-        let lock = bundleLock ?? BundleLock(bundleURL: Bundle.main.bundleURL)
-        guard lock.upgradeToExclusive() else { return }
-        do {
-            let pending = try UpdateInstaller.swapIn(staged, replacing: Bundle.main.bundleURL, currentVersion: currentVersion) {
-                UpdateInstaller.verifyApp(at: $0, teamID: teamID, expectedVersion: staged.version,
-                                          currentVersion: self.currentVersion, network: .offline)
-            }
-            UpdateRecords.setPendingLaunch(pending, in: .standard)
-            handedOff = true
-        } catch {
-            remember(error as? UpdateFailure ?? .install, of: staged.version)
-            discardStaged()
+    }
+
+    /// An update downloaded and verified before Glance last quit: installs it
+    /// right away if automatic installs are on (falling back to the next quiet
+    /// moment if another account is running Glance), otherwise lets it go.
+    private func resumeStagedUpdate(_ update: StagedUpdate) {
+        guard UpdateInstallTiming.installsStagedUpdateAtLaunch(
+            update.version, currentVersion: currentVersion, installsAutomatically: installsAutomatically,
+            mayInstallAutomatically: mayInstallAutomatically(update.version),
+            confirmingLaunch: awaitingConfirmation != nil
+        ) else {
+            UpdateInstaller.removeWorkDirectory(update.workDirectory)
+            UpdateRecords.setStagedUpdate(nil, in: .standard)
+            return
         }
+        staged = update
+        attemptVersion = update.version
+        latestVersion = update.version.description
+        installState = .ready
+        installStaged()
+        if installState == .ready { startQuietMomentTimer() }
     }
 
     // MARK: Download, verify, install
@@ -292,6 +309,7 @@ class UpdateManager: ObservableObject {
     private func prepared(_ update: StagedUpdate) {
         prepareTask = nil
         staged = update
+        UpdateRecords.setStagedUpdate(update.record, in: .standard)
         installState = .ready
         if installWhenReady {
             installStaged()
@@ -318,17 +336,24 @@ class UpdateManager: ObservableObject {
         stopQuietMomentTimer()
         let target = Bundle.main.bundleURL
         let current = currentVersion
+        let executableName = Bundle.main.executableURL?.lastPathComponent ?? "glance"
         Task {
             do {
                 let pending = try await Task.detached(priority: .userInitiated) {
-                    try UpdateInstaller.swapIn(staged, replacing: target, currentVersion: current) {
+                    try UpdateInstaller.swapIn(staged, replacing: target, currentVersion: current, verify: {
                         UpdateInstaller.verifyApp(at: $0, teamID: teamID, expectedVersion: staged.version,
                                                   currentVersion: current, network: .offline)
-                    }
+                    }, recordSiblings: { siblings in
+                        let defaults = UserDefaults.standard
+                        UpdateRecords.setSiblingPaths(UpdateRecords.siblingPaths(in: defaults) + siblings.map(\.path),
+                                                      in: defaults)
+                    })
                 }.value
                 UpdateRecords.setPendingLaunch(pending, in: .standard)
+                UpdateRecords.setStagedUpdate(nil, in: .standard)
                 let helperStarted = UpdateInstaller.spawnHelper(
-                    target: URL(fileURLWithPath: pending.appPath), previous: URL(fileURLWithPath: pending.previousAppPath),
+                    target: URL(fileURLWithPath: pending.appPath),
+                    restorer: UpdateInstaller.restorer(for: pending, executableName: executableName),
                     handshake: URL(fileURLWithPath: pending.handshakePath), watch: true)
                 if !helperStarted && UpdateInstaller.undoSwap(pending) {
                     UpdateRecords.setPendingLaunch(nil, in: .standard)
@@ -338,6 +363,10 @@ class UpdateManager: ObservableObject {
                 // version is in place and confirms whenever it's next opened.
                 handedOff = true
                 NSApp.terminate(nil)
+            } catch is UpdateInstaller.AppReplacedError {
+                // Nothing wrong with the update: this copy is just out of date.
+                lock.lockShared()
+                fail(.install, remember: false)
             } catch {
                 lock.lockShared()
                 fail(error as? UpdateFailure ?? .install)
@@ -346,7 +375,7 @@ class UpdateManager: ObservableObject {
     }
 
     /// `remember: false` for a failure that says nothing about the version
-    /// (another account running Glance).
+    /// (another account running Glance, a different copy installed meanwhile).
     private func fail(_ failure: UpdateFailure, remember shouldRemember: Bool = true) {
         let userInitiated = installWhenReady
         prepareTask = nil
@@ -375,28 +404,37 @@ class UpdateManager: ObservableObject {
     private func discardStaged() {
         if let staged { UpdateInstaller.removeWorkDirectory(staged.workDirectory) }
         staged = nil
+        UpdateRecords.setStagedUpdate(nil, in: .standard)
     }
 
     // MARK: After an update
 
-    /// Called first thing at launch, before any UI. If the helper opened this
-    /// copy — the previous version, from its hidden copy next to the app —
-    /// because the new version didn't start, puts it back in place, and exits
-    /// so the helper can open it from there. Any other launch of a hidden copy
-    /// just exits.
-    static func restorePreviousVersionIfAsked() {
+    /// Called first thing at launch, before anything else starts (see
+    /// `GlanceMain`). If the helper ran this copy — the previous version, from
+    /// its hidden copy next to the app — because the new version didn't
+    /// start, puts it back in place and exits, leaving a helper to open
+    /// whichever version is at the app's path once it has. Any other launch
+    /// of a hidden copy just exits.
+    nonisolated static func restorePreviousVersionIfAsked() {
         let bundle = Bundle.main.bundleURL
         let version = SemanticVersion(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
         if CommandLine.arguments.contains(UpdateInstaller.restoreArgument),
            let pending = UpdateRecords.pendingLaunch(in: .standard), let version,
            UpdateLaunchRole.evaluate(pending, version: version, bundlePath: bundle.path,
-                                     restoreRequested: true) == .restoringPrevious,
-           UpdateInstaller.restorePrevious(pending) {
-            // A new version that hung rather than crashed is still running.
-            let app = URL(fileURLWithPath: pending.appPath).standardizedFileURL
-            for running in NSRunningApplication.runningApplications(withBundleIdentifier: UpdateSignature.bundleIdentifier)
-            where running.processIdentifier != getpid() && running.bundleURL?.standardizedFileURL.path == app.path {
-                running.forceTerminate()
+                                     restoreRequested: true) == .restoringPrevious {
+            let app = URL(fileURLWithPath: pending.appPath)
+            let outcome = UpdateInstaller.restorePrevious(pending, stopNewVersion: {
+                // A new version that hung rather than crashed is still running.
+                let path = app.standardizedFileURL.path
+                for running in NSRunningApplication.runningApplications(withBundleIdentifier: UpdateSignature.bundleIdentifier)
+                where running.processIdentifier != getpid() && running.bundleURL?.standardizedFileURL.path == path {
+                    running.forceTerminate()
+                }
+            }, lockApp: UpdateInstaller.lockExclusively)
+            if outcome != .notNeeded {
+                // Restored, or handed back after stopping the new version.
+                _ = UpdateInstaller.spawnHelper(target: app, restorer: nil,
+                                                handshake: URL(fileURLWithPath: pending.handshakePath), watch: false)
             }
             exit(0)
         }
@@ -416,10 +454,7 @@ class UpdateManager: ObservableObject {
             awaitingConfirmation = pending
             // Confirm once this version has run for a little while, so a crash
             // right after launch still brings the previous version back.
-            let timer = Timer(timeInterval: UpdateInstaller.launchConfirmationDelay, repeats: false) { [weak self] _ in
-                Task { @MainActor in self?.confirmLaunch(pending) }
-            }
-            RunLoop.main.add(timer, forMode: .common)
+            scheduleConfirmation(pending, after: UpdateInstaller.launchConfirmationDelay, reclaimRollback: false)
         case .restoredPrevious:
             guard let pending, let failed = SemanticVersion(pending.version) else { return }
             UpdateInstaller.logger.error("\(failed.description, privacy: .public) didn't start; the previous version was put back")
@@ -431,17 +466,33 @@ class UpdateManager: ObservableObject {
         }
     }
 
-    private func confirmLaunch(_ pending: PendingUpdateLaunch) {
+    private func scheduleConfirmation(_ pending: PendingUpdateLaunch, after delay: TimeInterval, reclaimRollback: Bool) {
+        let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+            Task { @MainActor in self?.confirmLaunch(pending, reclaimRollback: reclaimRollback) }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    private func confirmLaunch(_ pending: PendingUpdateLaunch, reclaimRollback: Bool) {
         guard awaitingConfirmation != nil else { return }
-        awaitingConfirmation = nil
-        if finishConfirmation(pending) == .restoring {
-            // Too late: the helper is putting the previous version back.
+        switch finishConfirmation(pending, reclaimRollback: reclaimRollback) {
+        case .confirmed:
+            awaitingConfirmation = nil
+        case .waiting:
+            // The helper gave up on this version and ran the previous one to
+            // put itself back, which stops this copy. Still running after
+            // `rollbackGrace`, the restore didn't happen: take the handshake
+            // back and stay.
+            scheduleConfirmation(pending, after: UpdateInstaller.rollbackGrace, reclaimRollback: true)
+        case .restored:
+            awaitingConfirmation = nil
             NSApp.terminate(nil)
         }
     }
 
-    private func finishConfirmation(_ pending: PendingUpdateLaunch) -> UpdateInstaller.LaunchConfirmation {
-        let result = UpdateInstaller.confirmLaunch(pending)
+    private func finishConfirmation(_ pending: PendingUpdateLaunch,
+                                    reclaimRollback: Bool) -> UpdateInstaller.LaunchConfirmation {
+        let result = UpdateInstaller.confirmLaunch(pending, reclaimRollback: reclaimRollback)
         if result == .confirmed {
             UpdateInstaller.logger.notice("Updated to \(pending.version, privacy: .public)")
             UpdateRecords.setPendingLaunch(nil, in: .standard)
