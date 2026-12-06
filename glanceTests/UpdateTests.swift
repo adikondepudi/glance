@@ -2,11 +2,11 @@ import XCTest
 import Security
 @testable import glance
 
-/// The pure decisions behind self-updating. Nothing here downloads, mounts or
-/// installs anything; the helper-script tests swap dummy directories in a
-/// scratch folder.
+/// The decisions behind self-updating, plus the swap, launch handshake,
+/// rollback and helper script run on dummy bundles in a scratch folder.
+/// Nothing here downloads, mounts, opens an app or touches /Applications.
 final class UpdateTests: XCTestCase {
-    private static let settingsKeys = ["installUpdatesAutomatically", UpdateManager.attemptedVersionKey]
+    private static let settingsKeys = ["installUpdatesAutomatically"]
 
     // MARK: Versions
 
@@ -235,7 +235,88 @@ final class UpdateTests: XCTestCase {
         XCTAssertEqual(UserDefaults.standard.object(forKey: "installUpdatesAutomatically") as? Bool, true)
     }
 
-    // MARK: Helper script (dummy bundles in a scratch folder)
+    // MARK: Failed installs
+
+    func testFailedVersionsWaitOrNeedANewerRelease() throws {
+        let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        XCTAssertNil(UpdateRetryPolicy.memory(after: .download, of: v("1.3.1"), now: now), "a download just tries again")
+        for failure in [UpdateFailure.verification, .install] {
+            let memory = try XCTUnwrap(UpdateRetryPolicy.memory(after: failure, of: v("1.3.1"), now: now))
+            XCTAssertEqual(memory, FailedUpdate(version: "1.3.1", retryAfter: now + UpdateRetryPolicy.retryDelay))
+            XCTAssertFalse(UpdateRetryPolicy.mayInstallAutomatically(v("1.3.1"), after: memory, now: now + 3600))
+            XCTAssertTrue(UpdateRetryPolicy.mayInstallAutomatically(v("1.3.1"), after: memory, now: now + UpdateRetryPolicy.retryDelay))
+            XCTAssertTrue(UpdateRetryPolicy.mayInstallAutomatically(v("1.3.2"), after: memory, now: now), "a newer release")
+        }
+        XCTAssertGreaterThanOrEqual(UpdateRetryPolicy.retryDelay, 24 * 60 * 60)
+
+        let didNotStart = UpdateRetryPolicy.memoryAfterFailedLaunch(of: v("1.3.1"))
+        XCTAssertFalse(UpdateRetryPolicy.mayInstallAutomatically(v("1.3.1"), after: didNotStart, now: now + 10 * 365 * 86_400))
+        XCTAssertTrue(UpdateRetryPolicy.mayInstallAutomatically(v("1.4.0"), after: didNotStart, now: now))
+        XCTAssertTrue(UpdateRetryPolicy.mayInstallAutomatically(v("1.3.1"), after: nil, now: now))
+    }
+
+    func testRecordsSurviveARelaunch() throws {
+        let suite = "glanceTests.updateRecords.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let pending = PendingUpdateLaunch(version: "1.3.1", previousVersion: "1.3.0", appPath: "/Applications/Glance.app",
+                                          previousAppPath: "/Applications/.glance-old-1.app", handshakePath: "/tmp/glance-update.1")
+        UpdateRecords.setPendingLaunch(pending, in: defaults)
+        XCTAssertEqual(UpdateRecords.pendingLaunch(in: defaults), pending)
+        let failed = UpdateRetryPolicy.memoryAfterFailedLaunch(of: v("1.3.1"))
+        UpdateRecords.setFailedUpdate(failed, in: defaults)
+        XCTAssertEqual(UpdateRecords.failedUpdate(in: defaults), failed)
+
+        UpdateRecords.setPendingLaunch(nil, in: defaults)
+        UpdateRecords.setFailedUpdate(nil, in: defaults)
+        XCTAssertNil(defaults.object(forKey: UpdateRecords.pendingLaunchKey))
+        XCTAssertNil(defaults.object(forKey: UpdateRecords.failedUpdateKey))
+
+        defaults.set(Data("garbage".utf8), forKey: UpdateRecords.pendingLaunchKey)
+        XCTAssertNil(UpdateRecords.pendingLaunch(in: defaults))
+    }
+
+    func testBackgroundDownloadsStayOffExpensiveAndLowDataNetworks() {
+        let background = UpdateInstaller.downloadConfiguration(userInitiated: false)
+        XCTAssertFalse(background.allowsExpensiveNetworkAccess)
+        XCTAssertFalse(background.allowsConstrainedNetworkAccess)
+        let asked = UpdateInstaller.downloadConfiguration(userInitiated: true)
+        XCTAssertTrue(asked.allowsExpensiveNetworkAccess)
+        XCTAssertTrue(asked.allowsConstrainedNetworkAccess)
+    }
+
+    func testOnlyRevocationBlocksAnUpdateNotAnUnreachableRevocationService() {
+        for revoked in [errSecCertificateRevoked, errSecCSRevokedNotarization, UpdateSignature.revokedCertificateLegacyStatus] {
+            XCTAssertTrue(UpdateSignature.isRevocation(revoked), "\(revoked)")
+        }
+        for other in [errSecSuccess, errSecIncompleteCertRevocationCheck, errSecCSReqFailed, errSecCSUnsigned, errSecNetworkFailure] {
+            XCTAssertFalse(UpdateSignature.isRevocation(other), "\(other)")
+        }
+    }
+
+    // MARK: Launch roles
+
+    func testWhichCopyIsLaunching() {
+        let pending = PendingUpdateLaunch(version: "1.3.1", previousVersion: "1.3.0", appPath: "/Applications/Glance.app",
+                                          previousAppPath: "/Applications/.glance-old-1.app", handshakePath: "/tmp/glance-update.1")
+        func role(_ version: String, _ path: String, restore: Bool = false, _ record: PendingUpdateLaunch? = pending) -> UpdateLaunchRole {
+            UpdateLaunchRole.evaluate(record, version: v(version), bundlePath: path, restoreRequested: restore)
+        }
+        XCTAssertEqual(role("1.3.1", "/Applications/Glance.app", nil), .none)
+        XCTAssertEqual(role("1.3.1", "/Applications/Glance.app"), .newVersion)
+        XCTAssertEqual(role("1.3.1", "/Applications/./Glance.app"), .newVersion)
+        XCTAssertEqual(role("1.3.0", "/Applications/.glance-old-1.app", restore: true), .restoringPrevious)
+        XCTAssertEqual(role("1.3.0", "/Applications/Glance.app"), .restoredPrevious)
+        // Without the argument the hidden copy restores nothing; a version or
+        // place the record doesn't name is stale.
+        XCTAssertEqual(role("1.3.0", "/Applications/.glance-old-1.app"), .stale)
+        XCTAssertEqual(role("1.3.1", "/Applications/.glance-old-1.app", restore: true), .stale)
+        XCTAssertEqual(role("1.3.2", "/Applications/Glance.app"), .stale)
+        XCTAssertEqual(role("1.3.1", "/Users/me/Applications/Glance.app"), .stale)
+    }
+
+    // MARK: Dummy bundles in a scratch folder
 
     private var scratch: URL!
 
@@ -252,8 +333,9 @@ final class UpdateTests: XCTestCase {
         try super.tearDownWithError()
     }
 
-    private func makeBundle(_ name: String, marker: String) throws -> URL {
-        let url = scratch.appendingPathComponent(name, isDirectory: true)
+    @discardableResult
+    private func makeBundle(_ name: String, marker: String, in folder: URL? = nil) throws -> URL {
+        let url = (folder ?? scratch).appendingPathComponent(name, isDirectory: true)
         try FileManager.default.createDirectory(at: url.appendingPathComponent("Contents"), withIntermediateDirectories: true)
         try Data(marker.utf8).write(to: url.appendingPathComponent("Contents/marker"))
         return url
@@ -262,6 +344,218 @@ final class UpdateTests: XCTestCase {
     private func marker(_ bundle: URL) -> String? {
         (try? Data(contentsOf: bundle.appendingPathComponent("Contents/marker"))).map { String(decoding: $0, as: UTF8.self) }
     }
+
+    private func exists(_ url: URL) -> Bool {
+        FileManager.default.fileExists(atPath: url.path)
+    }
+
+    private func setAge(_ url: URL, _ seconds: TimeInterval, now: Date) throws {
+        try FileManager.default.setAttributes([.modificationDate: now - seconds], ofItemAtPath: url.path)
+    }
+
+    /// An installed "old" app and a staged "new" one in a work directory.
+    private func makeInstall() throws -> (target: URL, staged: StagedUpdate) {
+        let target = try makeBundle("Glance $HOME.app", marker: "old")
+        let work = scratch.appendingPathComponent(UpdateInstaller.workDirectoryPrefix + "test", isDirectory: true)
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        let app = try makeBundle("Glance.app", marker: "new", in: work)
+        return (target, StagedUpdate(version: v("1.3.1"), appURL: app, workDirectory: work))
+    }
+
+    private func swapIn(_ staged: StagedUpdate, replacing target: URL, verify: (URL) -> Bool = { _ in true }) throws -> PendingUpdateLaunch {
+        try UpdateInstaller.swapIn(staged, replacing: target, currentVersion: v("1.3.0"), verify: verify, token: "T")
+    }
+
+    // MARK: Swap
+
+    func testSwapPutsTheUpdateInPlaceAndKeepsThePreviousVersionHidden() throws {
+        let (target, staged) = try makeInstall()
+        var verified: [String?] = []
+        let pending = try swapIn(staged, replacing: target) { copy in
+            verified.append(self.marker(copy))
+            XCTAssertEqual(copy.deletingLastPathComponent().path, target.deletingLastPathComponent().path, "checked beside the app")
+            return true
+        }
+
+        XCTAssertEqual(verified, ["new"], "the copy is re-checked right before the swap")
+        XCTAssertEqual(marker(target), "new")
+        let previous = scratch.appendingPathComponent(".glance-old-T.app")
+        XCTAssertEqual(marker(previous), "old")
+        XCTAssertEqual(pending, PendingUpdateLaunch(version: "1.3.1", previousVersion: "1.3.0", appPath: target.path,
+                                                    previousAppPath: previous.path, handshakePath: staged.workDirectory.path))
+        XCTAssertTrue(exists(staged.workDirectory.appendingPathComponent("pending")))
+        XCTAssertFalse(exists(staged.appURL), "the staged copy is gone once it's in place")
+        XCTAssertFalse(exists(scratch.appendingPathComponent(".glance-update-T.app")))
+        XCTAssertFalse(exists(scratch.appendingPathComponent("PWNED")))
+    }
+
+    func testSwapChangesNothingIfTheCopyBesideTheAppFailsVerification() throws {
+        let (target, staged) = try makeInstall()
+        XCTAssertThrowsError(try swapIn(staged, replacing: target) { _ in false }) { error in
+            XCTAssertEqual(error as? UpdateFailure, .verification)
+        }
+        XCTAssertEqual(marker(target), "old")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: scratch.path).sorted(),
+                       ["Glance $HOME.app", staged.workDirectory.lastPathComponent].sorted())
+    }
+
+    func testSwapChangesNothingWhenTheAppIsMissing() throws {
+        let (_, staged) = try makeInstall()
+        let missing = scratch.appendingPathComponent("Missing.app")
+        XCTAssertThrowsError(try swapIn(staged, replacing: missing)) { error in
+            XCTAssertEqual(error as? UpdateFailure, .install)
+        }
+        XCTAssertFalse(exists(missing))
+        XCTAssertEqual(marker(staged.appURL), "new")
+    }
+
+    func testUndoingASwapPutsThePreviousVersionBack() throws {
+        let (target, staged) = try makeInstall()
+        let pending = try swapIn(staged, replacing: target)
+        XCTAssertTrue(UpdateInstaller.undoSwap(pending))
+        XCTAssertEqual(marker(target), "old")
+        XCTAssertFalse(exists(URL(fileURLWithPath: pending.previousAppPath)))
+    }
+
+    // MARK: Launch handshake
+
+    func testTheNewVersionConfirmsAndDeletesThePreviousOne() throws {
+        let (target, staged) = try makeInstall()
+        let pending = try swapIn(staged, replacing: target)
+        XCTAssertEqual(UpdateInstaller.confirmLaunch(pending), .confirmed)
+        XCTAssertTrue(exists(staged.workDirectory.appendingPathComponent("confirmed")))
+        XCTAssertFalse(exists(staged.workDirectory.appendingPathComponent("pending")))
+        XCTAssertFalse(exists(URL(fileURLWithPath: pending.previousAppPath)))
+        XCTAssertEqual(marker(target), "new")
+    }
+
+    func testTheNewVersionStandsDownOnceTheHelperClaimedTheRollback() throws {
+        let (target, staged) = try makeInstall()
+        let pending = try swapIn(staged, replacing: target)
+        let work = staged.workDirectory
+        try FileManager.default.moveItem(at: work.appendingPathComponent("pending"), to: work.appendingPathComponent("rollback"))
+        let now = Date()
+        try setAge(work.appendingPathComponent("rollback"), 100, now: now)
+        XCTAssertEqual(UpdateInstaller.confirmLaunch(pending, now: now), .restoring)
+        XCTAssertEqual(marker(URL(fileURLWithPath: pending.previousAppPath)), "old", "kept for the restore")
+
+        // A claim from long ago is a restore that never happened.
+        XCTAssertEqual(UpdateInstaller.confirmLaunch(pending, now: now + UpdateInstaller.leftoverAge), .confirmed)
+        XCTAssertFalse(exists(URL(fileURLWithPath: pending.previousAppPath)))
+    }
+
+    func testAMissingHandshakeStillConfirms() throws {
+        let (target, staged) = try makeInstall()
+        let pending = try swapIn(staged, replacing: target)
+        try FileManager.default.removeItem(at: staged.workDirectory)
+        XCTAssertEqual(UpdateInstaller.confirmLaunch(pending), .confirmed)
+        XCTAssertFalse(exists(URL(fileURLWithPath: pending.previousAppPath)))
+    }
+
+    func testThePreviousVersionPutsItselfBack() throws {
+        let (target, staged) = try makeInstall()
+        let pending = try swapIn(staged, replacing: target)
+        var relaunched: [PendingUpdateLaunch] = []
+        XCTAssertTrue(UpdateInstaller.restorePrevious(pending) { relaunched.append($0); return true })
+        XCTAssertEqual(relaunched, [pending])
+        XCTAssertEqual(marker(target), "old")
+        XCTAssertEqual(marker(URL(fileURLWithPath: pending.previousAppPath)), "new", "deleted by the restored version")
+        UpdateInstaller.removePreviousCopy(pending)
+        XCTAssertFalse(exists(URL(fileURLWithPath: pending.previousAppPath)))
+    }
+
+    func testAFailedRestoreHandsTheHandshakeBackToTheNewVersion() throws {
+        let (target, staged) = try makeInstall()
+        let pending = try swapIn(staged, replacing: target)
+        let work = staged.workDirectory
+        try FileManager.default.moveItem(at: work.appendingPathComponent("pending"), to: work.appendingPathComponent("rollback"))
+        try FileManager.default.removeItem(atPath: pending.previousAppPath)
+        XCTAssertFalse(UpdateInstaller.restorePrevious(pending) { _ in XCTFail("nothing to relaunch"); return true })
+        XCTAssertEqual(marker(target), "new")
+        XCTAssertTrue(exists(work.appendingPathComponent("pending")))
+        XCTAssertEqual(UpdateInstaller.confirmLaunch(pending), .confirmed)
+    }
+
+    func testADamagedRecordNeverDeletesAnythingElse() throws {
+        let precious = try makeBundle("Precious.app", marker: "keep")
+        let elsewhere = scratch.appendingPathComponent("sub", isDirectory: true)
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        let hiddenElsewhere = try makeBundle(".glance-old-X.app", marker: "keep", in: elsewhere)
+        for path in [precious.path, hiddenElsewhere.path, scratch.path, scratch.appendingPathComponent(".glance-old-X").path] {
+            let pending = PendingUpdateLaunch(version: "1.3.1", previousVersion: "1.3.0",
+                                              appPath: scratch.appendingPathComponent("Glance.app").path,
+                                              previousAppPath: path, handshakePath: scratch.path)
+            XCTAssertFalse(UpdateInstaller.isPreviousCopy(pending), path)
+            UpdateInstaller.removePreviousCopy(pending)
+            XCTAssertEqual(UpdateInstaller.confirmLaunch(pending), .confirmed)
+            XCTAssertFalse(UpdateInstaller.undoSwap(pending))
+        }
+        XCTAssertEqual(marker(precious), "keep")
+        XCTAssertEqual(marker(hiddenElsewhere), "keep")
+    }
+
+    // MARK: Leftovers
+
+    func testLeftoverSweepSkipsRecentItemsAndWhatAPendingUpdateNeeds() throws {
+        let now = Date()
+        let apps = scratch.appendingPathComponent("Applications", isDirectory: true)
+        let temporary = scratch.appendingPathComponent("T", isDirectory: true)
+        try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
+        let app = try makeBundle("Glance.app", marker: "app", in: apps)
+        let staleStaged = try makeBundle(".glance-update-a.app", marker: "", in: apps)
+        let pendingPrevious = try makeBundle(".glance-old-b.app", marker: "", in: apps)
+        let recentPrevious = try makeBundle(".glance-old-c.app", marker: "", in: apps)
+        let unrelated = try makeBundle("Other.app", marker: "", in: apps)
+        func work(_ name: String) throws -> URL {
+            let url = temporary.appendingPathComponent(name, isDirectory: true)
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            return url
+        }
+        let staleWork = try work("glance-update.x")
+        let pendingWork = try work("glance-update.y")
+        let recentWork = try work("glance-update.z")
+        let otherWork = try work("something-else")
+        for url in [app, staleStaged, pendingPrevious, unrelated, staleWork, pendingWork, otherWork] {
+            try setAge(url, UpdateInstaller.leftoverAge + 60, now: now)
+        }
+        try setAge(recentPrevious, 60, now: now)
+        try setAge(recentWork, 60, now: now)
+        let pending = PendingUpdateLaunch(version: "1.3.1", previousVersion: "1.3.0", appPath: app.path,
+                                          previousAppPath: pendingPrevious.path, handshakePath: pendingWork.path)
+
+        UpdateInstaller.removeLeftovers(near: app, keeping: pending, now: now, temporaryDirectory: temporary)
+
+        XCTAssertFalse(exists(staleStaged))
+        XCTAssertFalse(exists(staleWork))
+        for kept in [app, pendingPrevious, recentPrevious, unrelated, pendingWork, recentWork, otherWork] {
+            XCTAssertTrue(exists(kept), kept.lastPathComponent)
+        }
+
+        // Never the copy that's running, whatever its name.
+        UpdateInstaller.removeLeftovers(near: pendingPrevious, keeping: nil, now: now + 3600, temporaryDirectory: temporary)
+        XCTAssertTrue(exists(pendingPrevious))
+        XCTAssertFalse(exists(recentPrevious))
+    }
+
+    // MARK: Bundle lock
+
+    func testNoSwapWhileAnotherCopyRunsFromTheBundle() throws {
+        let bundle = try makeBundle("Glance.app", marker: "app")
+        let otherAccount = BundleLock(bundleURL: bundle)
+        let this = BundleLock(bundleURL: bundle)
+        XCTAssertTrue(otherAccount.lockShared())
+        XCTAssertTrue(this.lockShared(), "copies run side by side")
+        XCTAssertFalse(this.upgradeToExclusive())
+
+        otherAccount.release()
+        XCTAssertTrue(this.upgradeToExclusive())
+        XCTAssertFalse(BundleLock(bundleURL: bundle).lockShared(), "nothing starts mid-swap")
+        this.release()
+        XCTAssertTrue(otherAccount.lockShared())
+        XCTAssertFalse(BundleLock(bundleURL: scratch.appendingPathComponent("Missing.app")).lockShared())
+    }
+
+    // MARK: Helper script
 
     /// The pid of a process that has already exited and been reaped.
     private func exitedPID() throws -> pid_t {
@@ -272,75 +566,84 @@ final class UpdateTests: XCTestCase {
         return process.processIdentifier
     }
 
-    private func runHelper(target: URL, staged: URL, backup: URL, work: URL) throws -> Int32 {
+    /// Stands in for /usr/bin/open: logs each call's arguments as one line.
+    private func makeOpener() throws -> URL {
+        let opener = scratch.appendingPathComponent("open")
+        try Data("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$(dirname \"$0\")/opened.log\"\n".utf8).write(to: opener)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: opener.path)
+        return opener
+    }
+
+    private func opened() -> [String] {
+        let log = (try? String(contentsOf: scratch.appendingPathComponent("opened.log"), encoding: .utf8)) ?? ""
+        return log.split(separator: "\n").map(String.init)
+    }
+
+    private func runHelper(target: URL, previous: URL, handshake: URL, watch: Bool) throws -> Int32 {
         let pid = try exitedPID()
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
         process.currentDirectoryURL = scratch
         process.arguments = ["-c", UpdateInstaller.helperScript, "glance-update"]
-            + UpdateInstaller.helperArguments(pid: pid, target: target, staged: staged, backup: backup,
-                                              workDirectory: work, relaunch: false)
+            + UpdateInstaller.helperArguments(pid: pid, opener: try makeOpener().path, target: target, previous: previous,
+                                              handshake: handshake, watch: watch, window: 0)
         try process.run()
         process.waitUntilExit()
         return process.terminationStatus
     }
 
-    func testHelperSwapsInTheNewAppAndCleansUp() throws {
-        let target = try makeBundle("Glance $HOME.app", marker: "old")
-        let staged = try makeBundle(".glance-update-1.app", marker: "new")
-        let backup = scratch.appendingPathComponent(".glance-old-1.app")
-        let work = scratch.appendingPathComponent("glance-update.work")
-        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+    private func makeHandshake(_ files: [String]) throws -> URL {
+        let handshake = scratch.appendingPathComponent(UpdateInstaller.workDirectoryPrefix + "h", isDirectory: true)
+        try FileManager.default.createDirectory(at: handshake, withIntermediateDirectories: true)
+        for file in files { FileManager.default.createFile(atPath: handshake.appendingPathComponent(file).path, contents: nil) }
+        return handshake
+    }
 
-        XCTAssertEqual(try runHelper(target: target, staged: staged, backup: backup, work: work), 0)
+    func testHelperOpensTheNewVersionAndStopsOnceItConfirms() throws {
+        let target = try makeBundle("Glance $HOME.app", marker: "new")
+        let previous = try makeBundle(".glance-old-1.app", marker: "old")
+        let handshake = try makeHandshake(["confirmed"])
+
+        XCTAssertEqual(try runHelper(target: target, previous: previous, handshake: handshake, watch: true), 0)
+        XCTAssertEqual(opened(), [target.path])
+        XCTAssertFalse(exists(handshake))
         XCTAssertEqual(marker(target), "new")
-        for gone in [staged, backup, work] {
-            XCTAssertFalse(FileManager.default.fileExists(atPath: gone.path), gone.lastPathComponent)
-        }
-        XCTAssertFalse(FileManager.default.fileExists(atPath: scratch.appendingPathComponent("PWNED").path))
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: scratch.path), ["Glance $HOME.app"])
+        XCTAssertEqual(marker(previous), "old", "the helper never touches a bundle")
+        XCTAssertFalse(exists(scratch.appendingPathComponent("PWNED")))
     }
 
-    func testHelperLeavesTheOldAppWhenThereIsNothingToSwapIn() throws {
-        let target = try makeBundle("Glance.app", marker: "old")
-        let staged = scratch.appendingPathComponent(".glance-update-2.app")
-        let backup = scratch.appendingPathComponent(".glance-old-2.app")
-        let work = scratch.appendingPathComponent("glance-update.work")
+    func testHelperRestoresThePreviousVersionIfTheNewOneNeverConfirms() throws {
+        let target = try makeBundle("Glance $HOME.app", marker: "new")
+        let previous = try makeBundle(".glance-old-2.app", marker: "old")
+        let handshake = try makeHandshake(["pending"])
 
-        XCTAssertNotEqual(try runHelper(target: target, staged: staged, backup: backup, work: work), 0)
-        XCTAssertEqual(marker(target), "old")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: backup.path))
+        XCTAssertEqual(try runHelper(target: target, previous: previous, handshake: handshake, watch: true), 2)
+        XCTAssertEqual(opened(), [target.path, "-n \(previous.path) --args \(UpdateInstaller.restoreArgument)"])
+        XCTAssertTrue(exists(handshake.appendingPathComponent("rollback")))
+        XCTAssertFalse(exists(handshake.appendingPathComponent("pending")))
+        XCTAssertEqual(marker(target), "new", "the previous version swaps itself back, not the helper")
+        XCTAssertEqual(marker(previous), "old")
+        XCTAssertFalse(exists(scratch.appendingPathComponent("PWNED")))
     }
 
-    func testHelperStopsBeforeMovingAnythingIfTheBackupSlotIsTaken() throws {
-        let target = try makeBundle("Glance.app", marker: "old")
-        let staged = try makeBundle(".glance-update-3.app", marker: "new")
-        let backup = scratch.appendingPathComponent(".glance-old-3.app")
-        let work = scratch.appendingPathComponent("glance-update.work")
-        try FileManager.default.createDirectory(at: backup, withIntermediateDirectories: true)
+    func testHelperLosesTheRaceToAConfirmationGracefully() throws {
+        let target = try makeBundle("Glance.app", marker: "new")
+        let previous = try makeBundle(".glance-old-3.app", marker: "old")
+        // The new version took `pending` between the helper's last look and its claim.
+        let handshake = try makeHandshake([])
 
-        XCTAssertNotEqual(try runHelper(target: target, staged: staged, backup: backup, work: work), 0)
-        XCTAssertEqual(marker(target), "old")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: backup.path), "never moved into or deleted")
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: backup.path), [])
-        XCTAssertFalse(FileManager.default.fileExists(atPath: staged.path), "the unused update is removed")
+        XCTAssertEqual(try runHelper(target: target, previous: previous, handshake: handshake, watch: true), 0)
+        XCTAssertEqual(opened(), [target.path])
+        XCTAssertFalse(exists(handshake.appendingPathComponent("rollback")))
     }
 
-    func testHelperRollsBackIfTheNewAppCannotMoveIn() throws {
+    func testHelperOnlyOpensWhenNotWatching() throws {
         let target = try makeBundle("Glance.app", marker: "old")
-        // The new app sits in a folder it can't be moved out of, so the
-        // second rename fails after the old app has been moved aside.
-        let locked = scratch.appendingPathComponent("locked", isDirectory: true)
-        try FileManager.default.createDirectory(at: locked, withIntermediateDirectories: true)
-        let staged = locked.appendingPathComponent(".glance-update-4.app", isDirectory: true)
-        try FileManager.default.createDirectory(at: staged, withIntermediateDirectories: true)
-        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: locked.path)
-        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path) }
-        let backup = scratch.appendingPathComponent(".glance-old-4.app")
-        let work = scratch.appendingPathComponent("glance-update.work")
+        let previous = scratch.appendingPathComponent(".glance-old-4.app")
+        let handshake = try makeHandshake(["rollback"])
 
-        XCTAssertNotEqual(try runHelper(target: target, staged: staged, backup: backup, work: work), 0)
-        XCTAssertEqual(marker(target), "old", "the old app is back in place")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: backup.path))
+        XCTAssertEqual(try runHelper(target: target, previous: previous, handshake: handshake, watch: false), 0)
+        XCTAssertEqual(opened(), [target.path])
+        XCTAssertTrue(exists(handshake.appendingPathComponent("rollback")))
     }
 }
