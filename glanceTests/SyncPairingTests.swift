@@ -135,9 +135,9 @@ final class SyncPairingTests: XCTestCase {
         XCTAssertFalse(a.isTrusted(idB))
         XCTAssertFalse(b.isTrusted(idA))
         XCTAssertTrue(a.canPair(with: idB))
-        XCTAssertEqual(sentTypes(from: idA, to: idB), ["hello"], "no heartbeat, sealed or otherwise")
-        XCTAssertEqual(sentTypes(from: idB, to: idA), ["hello"])
-        XCTAssertEqual(network.dials.count, 1, "an unpaired peer never times out")
+        XCTAssertEqual(Set(sentTypes(from: idA, to: idB)), ["hello"], "keepalive hellos, no heartbeat, sealed or otherwise")
+        XCTAssertEqual(Set(sentTypes(from: idB, to: idA)), ["hello"])
+        XCTAssertEqual(network.dials.count, 1, "keepalives keep an idle unpaired peer connected")
     }
 
     // MARK: - Pairing
@@ -488,6 +488,55 @@ final class SyncPairingTests: XCTestCase {
         network.pump()
         XCTAssertEqual(peer(idB, in: a)?.status, .needsPairing, "still connected and listed")
         XCTAssertTrue(a.canPair(with: idB))
+    }
+
+    // MARK: - Crowded networks
+
+    func testPairedMacsAlwaysGetAPlaceAmongManyOthers() {
+        stores[idA] = SyncTestStores()
+        stores[idA]!.seedPairing(local: idA, with: idB)
+        stores[idB] = SyncTestStores()
+        stores[idB]!.seedPairing(local: idB, with: idA)
+        let b = makeCoordinator(idB, name: "Studio iMac")
+        let crowd = (0...SyncCoordinator.maxPeers).map { n -> SyncCoordinator in
+            let id = DeviceID(String(format: "00000000-0000-0000-0001-%012x", n))!
+            return makeCoordinator(id, name: "Mac \(n)")
+        }
+        // The crowd only reaches B, so B's table is the one that fills up.
+        let crowdIDs = (0...SyncCoordinator.maxPeers).map { DeviceID(String(format: "00000000-0000-0000-0001-%012x", $0))! }
+        for (i, x) in crowdIDs.enumerated() {
+            for y in crowdIDs[(i + 1)...] { network.setLinkDown(x, y, true) }
+        }
+        b.start()
+        crowd.forEach { $0.start() }
+        network.pump()
+        XCTAssertEqual(b.peers.filter { !$0.isPaired }.count, SyncCoordinator.maxPeers, "unpaired Macs are capped")
+        XCTAssertEqual(transports[idB]!.core.openChannelCount, SyncCoordinator.maxPeers, "and the rest turned away")
+
+        let a = makeCoordinator(idA, name: "MacBook Pro")
+        a.start()
+        network.pump()
+        XCTAssertTrue(b.isTrusted(idA), "the paired Mac still gets in")
+        XCTAssertTrue(a.isTrusted(idB))
+        XCTAssertEqual(b.peers.filter { !$0.isPaired }.count, SyncCoordinator.maxPeers)
+    }
+
+    func testSilentUnpairedConnectionsAreDropped() {
+        let (a, b) = nearbyPair()
+        let hellos = { self.sentTypes(from: self.idB, to: self.idA).filter { $0 == "hello" }.count }
+        let before = hellos()
+        tick(a, b, times: 2 * SyncCoordinator.unpairedTimeoutTicks)
+        XCTAssertGreaterThanOrEqual(hellos() - before, 2 * SyncCoordinator.unpairedTimeoutTicks / SyncCoordinator.unpairedKeepaliveTicks,
+                                    "idle unpaired Macs keep each other alive")
+        XCTAssertTrue(b.canPair(with: idA))
+
+        // A stops talking without closing the connection.
+        network.setBlackhole(from: idA, to: idB, true)
+        tick(a, b, times: SyncCoordinator.unpairedTimeoutTicks - 1)
+        XCTAssertTrue(b.canPair(with: idA))
+        tick(a, b)
+        XCTAssertFalse(b.canPair(with: idA), "dropped")
+        XCTAssertEqual(transports[idB]!.core.openChannelCount, 0)
     }
 
     // MARK: - After pairing

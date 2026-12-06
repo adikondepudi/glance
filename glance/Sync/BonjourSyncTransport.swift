@@ -76,6 +76,10 @@ final class BonjourSyncTransport: SyncTransport, @unchecked Sendable {
         queue.async { self.core.markAuthenticated(peer) }
     }
 
+    func setPreferredPeers(_ peers: Set<DeviceID>) {
+        queue.async { self.core.preferredPeers = peers }
+    }
+
     // MARK: Lifecycle (queue)
 
     private static var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
@@ -185,10 +189,12 @@ final class BonjourSyncTransport: SyncTransport, @unchecked Sendable {
             endpoints[peer] = nil
             core.peerWithdrawn(peer)
         }
-        for (peer, (advertisement, endpoint)) in seen {
-            endpoints[peer] = endpoint
-            core.peerAdvertised(advertisement, now: Self.now)
+        for peer in seen.keys.sorted() {
+            core.peerAdvertised(seen[peer]!.0, now: Self.now)
         }
+        // Only Macs the core is tracking (it caps them, paired ones first)
+        // keep an endpoint, so this table is bounded too.
+        endpoints = seen.mapValues { $0.1 }.filter { core.advertisedPeers[$0.key] != nil }
         runDueDials()
     }
 

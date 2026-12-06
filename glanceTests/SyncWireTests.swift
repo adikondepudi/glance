@@ -385,6 +385,21 @@ final class SyncWireTests: XCTestCase {
                        "ethernet")
     }
 
+    func testPreferredPeersAlwaysFitInTheAdvertisedTable() {
+        let (core, _) = makeCore(low)
+        func ad(_ id: DeviceID) -> SyncAdvertisement { SyncAdvertisement(deviceID: id, name: "Mac", appVersion: "1") }
+        for n in 0..<SyncLinkCore.maxAdvertisedPeers {
+            core.peerAdvertised(ad(DeviceID(String(format: "00000000-0000-0000-0001-%012x", n))!), now: 0)
+        }
+        core.peerAdvertised(ad(other), now: 0)
+        XCTAssertNil(core.advertisedPeers[other], "full")
+
+        core.preferredPeers = [high]
+        core.peerAdvertised(ad(high), now: 0)
+        XCTAssertNotNil(core.advertisedPeers[high], "a paired Mac makes room")
+        XCTAssertEqual(core.advertisedPeers.count, SyncLinkCore.maxAdvertisedPeers)
+    }
+
     func testCoreRequiresHelloAsTheFirstInboundFrame() throws {
         let (core, events) = makeCore(high)
         let channel = FakeChannel()

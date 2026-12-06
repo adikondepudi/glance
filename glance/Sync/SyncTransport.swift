@@ -40,6 +40,9 @@ protocol SyncTransport: AnyObject {
     /// `peer` proved itself on its current channel; keep that channel over
     /// any new one claiming the same DeviceID (`SyncLinkCore.markAuthenticated`).
     func markAuthenticated(_ peer: DeviceID)
+    /// Macs that always get a place in the transport's bounded tables (the
+    /// paired ones), however many others advertise. Kept across restarts.
+    func setPreferredPeers(_ peers: Set<DeviceID>)
 }
 
 /// One bidirectional byte stream to another Mac: an NWConnection in

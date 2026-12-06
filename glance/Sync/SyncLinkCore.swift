@@ -138,6 +138,9 @@ final class SyncLinkCore {
     var isRunning: Bool { advertisement != nil }
     private(set) var planner: SyncDialPlanner?
     private(set) var advertisedPeers: [DeviceID: SyncAdvertisement] = [:]
+    /// Always admitted to `advertisedPeers`, evicting another if it's full.
+    /// Survives `stop()`.
+    var preferredPeers: Set<DeviceID> = []
     private var links: [ObjectIdentifier: Link] = [:]
     private var activeByPeer: [DeviceID: ObjectIdentifier] = [:]
 
@@ -197,10 +200,23 @@ final class SyncLinkCore {
     func peerAdvertised(_ peer: SyncAdvertisement, now: TimeInterval) {
         guard let localID, peer.deviceID != localID else { return }
         let previous = advertisedPeers[peer.deviceID]
-        guard previous != nil || advertisedPeers.count < Self.maxAdvertisedPeers else { return }
+        guard previous != nil || advertisedPeers.count < Self.maxAdvertisedPeers
+                || (preferredPeers.contains(peer.deviceID) && evictAdvertisedPeer()) else { return }
         advertisedPeers[peer.deviceID] = peer
         planner?.advertised(peer.deviceID, now: now)
         if previous != peer { emit?(.peerDiscovered(peer)) }
+    }
+
+    /// Makes room for a preferred peer: forgets a non-preferred one, if
+    /// possible one with no open channel (an open one stays open; it just
+    /// isn't redialed). Returns false if every peer is preferred.
+    private func evictAdvertisedPeer() -> Bool {
+        let candidates = advertisedPeers.keys.filter { !preferredPeers.contains($0) }
+        guard let victim = candidates.filter({ activeByPeer[$0] == nil }).min() ?? candidates.min() else {
+            return false
+        }
+        peerWithdrawn(victim)
+        return true
     }
 
     func peerWithdrawn(_ peer: DeviceID) {
