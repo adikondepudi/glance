@@ -106,8 +106,9 @@ Glance may ask for:
 - **Notifications** — Wellness reminders (blink, posture, custom)
 - **Automation** — Running AppleScripts (only if you use automations)
 - **Calendars** — Calendar-aware breaks (only if you turn them on; Glance reads just event times and availability, on your Mac)
+- **Local Network** — Mac Sync (only if you turn it on), to find and talk to your other Macs
 
-The app checks whether your camera is in use to detect meetings, but does not access the camera feed itself.
+The app checks whether your camera is in use to detect meetings, but does not access the camera feed itself. Likewise, the optional microphone check only asks whether the microphone is on; Glance never records or listens, so it needs no microphone permission.
 
 ## Translations
 
