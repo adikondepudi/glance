@@ -1,6 +1,6 @@
 cask "glance" do
-  version "1.2.0"
-  sha256 "29b885d33e3352cd06d9dbaec7ce80df43ff5b19e308d91d70d5da1aa2336a25"
+  version "1.2.1"
+  sha256 "4b31ef2321c47ed1f87f237c61a92bc2a7bf762af80a2a276cdc47aea22d5904"
 
   url "https://github.com/adikondepudi/glance/releases/download/v#{version}/Glance-#{version}.dmg"
   name "Glance"
