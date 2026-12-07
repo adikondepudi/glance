@@ -258,8 +258,9 @@ updateStagedVersion`). Watch `log stream --predicate 'subsystem ==
   in `UpdateInstaller.spawnHelper` (never commit this). After about 30
   seconds the previous version is back; the helper logs "Opening Glance
   failed 5 times" and "Putting the previous version back" (it exits 3), the
-  handshake folder holds an `unopened` marker, and `updateFailedVersion` has
-  a `retryAfter` three days out.
+  handshake folder holds an `unopened` marker. Open the previous version
+  again: only then is `updateFailedVersion` written, with a `retryAfter`
+  three days out.
 - A build of the release with `LSMinimumSystemVersion` above this macOS
   (edit its Info.plist before signing): refused before the swap, with no
   failure shown, and `updateFailedVersion` names it with a `retryAfter` far
