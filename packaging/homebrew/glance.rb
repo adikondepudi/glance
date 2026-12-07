@@ -1,6 +1,6 @@
 cask "glance" do
-  version "1.2.1"
-  sha256 "4b31ef2321c47ed1f87f237c61a92bc2a7bf762af80a2a276cdc47aea22d5904"
+  version "1.3.0"
+  sha256 "b825d0b7f2aae6044e0e743da870690f6f68a7be3bfe87fb4e5fe16adcff3061"
 
   url "https://github.com/adikondepudi/glance/releases/download/v#{version}/Glance-#{version}.dmg"
   name "Glance"
@@ -14,7 +14,7 @@ cask "glance" do
     strategy :github_latest
   end
 
-  auto_updates false
+  auto_updates true
   depends_on macos: :sonoma
 
   app "glance.app", target: "Glance.app"
@@ -22,6 +22,7 @@ cask "glance" do
   zap trash: [
     "~/Library/Preferences/com.glance.app.plist",
     "~/Library/Saved Application State/com.glance.app.savedState",
+    "~/Library/Caches/com.glance.app",
     "~/Library/HTTPStorages/com.glance.app",
   ]
 end
